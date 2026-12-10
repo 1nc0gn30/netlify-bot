@@ -104,9 +104,9 @@
       </a>
       <nav class="nav-links" aria-label="Primary">
         <a href="#workbench">Workbench</a>
+        <a href="#docs">Docs</a>
         <a href="/netlify-ai.md" id="open-guide">Guide</a>
-        <a href="https://docs.netlify.com/" rel="noopener noreferrer" target="_blank">Docs</a>
-        <a href="https://netlify.ai" rel="noopener noreferrer" target="_blank">netlify.ai</a>
+        <a href="https://docs.netlify.com/" rel="noopener noreferrer" target="_blank">Netlify Docs</a>
       </nav>
       <div class="nav-actions">
         <button type="button" class="icon-pill" id="toggle-sound" aria-pressed="false" title="Toggle bot sound effects">
@@ -171,9 +171,11 @@
 
           <div class="quick-commands" aria-label="Quick bot actions">
             <span class="qc-label">QUICK LAUNCH</span>
-            <button type="button" class="qc-pill" data-open-tool="toml"><code>/toml</code> Config Builder</button>
-            <button type="button" class="qc-pill" data-open-tool="redirects"><code>/redirects</code> Rule Simulator</button>
-            <button type="button" class="qc-pill" data-open-tool="cli"><code>/cli</code> Command Forge</button>
+            <button type="button" class="qc-pill" data-open-tool="toml"><code>/toml</code> Studio</button>
+            <button type="button" class="qc-pill" data-open-tool="redirects"><code>/redirects</code> Simulator</button>
+            <button type="button" class="qc-pill" data-open-tool="headers"><code>/headers</code> Inspector</button>
+            <button type="button" class="qc-pill" data-open-tool="cli"><code>/cli</code> Forge</button>
+            <a class="qc-pill" href="#docs"><code>/docs</code> Explorer</a>
           </div>
         </div>
 
@@ -424,17 +426,18 @@
       <section class="workbench" id="workbench" aria-labelledby="workbench-title">
         <div class="workbench-head">
           <div>
-            <p class="eyebrow">INTERACTIVE WORKBENCH · 100% IN-BROWSER</p>
-            <h2 id="workbench-title">Build, lint, and simulate before you deploy.</h2>
+            <p class="eyebrow">INTERACTIVE WORKBENCH · 100% IN-BROWSER &amp; API-BACKED</p>
+            <h2 id="workbench-title">Build, audit, and simulate before you deploy.</h2>
           </div>
           <div class="workbench-tabs" role="tablist" aria-label="Workbench tools">
             <button type="button" class="wb-tab is-active" role="tab" data-wb-tab="toml" aria-selected="true">netlify.toml Studio</button>
             <button type="button" class="wb-tab" role="tab" data-wb-tab="redirects" aria-selected="false">Redirect Simulator</button>
+            <button type="button" class="wb-tab" role="tab" data-wb-tab="headers" aria-selected="false">Headers Inspector</button>
             <button type="button" class="wb-tab" role="tab" data-wb-tab="cli" aria-selected="false">CLI Command Forge</button>
           </div>
         </div>
 
-        <!-- Panel 1: netlify.toml Studio & Linter -->
+        <!-- Panel 1: netlify.toml Studio, Auditor & Auto-Fixer -->
         <div class="wb-panel" id="wb-panel-toml" role="tabpanel">
           <div class="wb-grid">
             <div class="wb-controls">
@@ -443,8 +446,10 @@
                 <div class="wb-presets" id="toml-presets">
                   <button type="button" class="chip-btn is-active" data-preset="spa">Static / SPA</button>
                   <button type="button" class="chip-btn" data-preset="functions">Functions + Blobs</button>
+                  <button type="button" class="chip-btn" data-preset="server">Netlify Server</button>
                   <button type="button" class="chip-btn" data-preset="edge">Edge + Security</button>
                   <button type="button" class="chip-btn" data-preset="monorepo">Monorepo</button>
+                  <button type="button" class="chip-btn chip-btn-warn" data-preset="broken">Audit Sample</button>
                 </div>
               </div>
 
@@ -469,12 +474,16 @@
 
               <div class="wb-toggles">
                 <label class="wb-toggle">
+                  <input type="checkbox" id="toml-api-proxy" />
+                  <span>API function proxy (<code>/api/* → /.netlify/functions/:splat 200</code>)</span>
+                </label>
+                <label class="wb-toggle">
                   <input type="checkbox" id="toml-spa" checked />
                   <span>SPA catch-all redirect (<code>/* → /index.html 200</code>)</span>
                 </label>
                 <label class="wb-toggle">
                   <input type="checkbox" id="toml-headers" checked />
-                  <span>Security headers (<code>X-Frame-Options</code>, <code>nosniff</code>, <code>Referrer-Policy</code>)</span>
+                  <span>Security headers (<code>X-Frame-Options</code>, <code>nosniff</code>, <code>Referrer-Policy</code>, <code>Permissions-Policy</code>)</span>
                 </label>
                 <label class="wb-toggle">
                   <input type="checkbox" id="toml-cache" checked />
@@ -484,6 +493,15 @@
                   <input type="checkbox" id="toml-dev" />
                   <span>Include <code>[dev]</code> local port block</span>
                 </label>
+                <label class="wb-toggle">
+                  <input type="checkbox" id="toml-preview-ctx" />
+                  <span>Deploy Preview context (<code>[context.deploy-preview]</code>)</span>
+                </label>
+              </div>
+
+              <div class="wb-score-bar" id="toml-score-bar" aria-live="polite">
+                <div class="wb-score-pill" id="toml-grade-pill">Grade A+ · 100/100</div>
+                <span class="wb-score-meta" id="toml-summary-meta">Paste any existing netlify.toml on the right to audit it live.</span>
               </div>
 
               <div class="wb-lint-box" id="toml-lint" aria-live="polite"></div>
@@ -493,22 +511,23 @@
               <div class="wb-code-head">
                 <span class="wb-code-title">netlify.toml</span>
                 <div class="wb-code-actions">
+                  <button type="button" class="btn-mini btn-mini-fix" id="toml-autofix" hidden>Auto-Fix</button>
                   <button type="button" class="btn-mini" id="toml-copy">Copy</button>
                   <button type="button" class="btn-mini" id="toml-download">Download</button>
                   <button type="button" class="btn-mini btn-mini-accent" id="toml-ask-cove">Ask Cove</button>
                 </div>
               </div>
-              <textarea class="wb-code-editor" id="toml-output" spellcheck="false" aria-label="Generated netlify.toml configuration"></textarea>
+              <textarea class="wb-code-editor" id="toml-output" spellcheck="false" aria-label="Generated or pasted netlify.toml configuration"></textarea>
             </div>
           </div>
         </div>
 
-        <!-- Panel 2: Redirect & Rewrite Simulator -->
+        <!-- Panel 2: Redirect & Rewrite Simulator + TOML Transpiler -->
         <div class="wb-panel" id="wb-panel-redirects" role="tabpanel" hidden>
           <div class="wb-grid">
             <div class="wb-controls">
               <label class="wb-field">
-                <span>Test request path</span>
+                <span>Test request path (supports query strings like <code>?id=42</code>)</span>
                 <div class="wb-inline-input">
                   <input type="text" id="redir-test-path" value="/api/users/42" placeholder="/api/users/42" />
                   <button type="button" class="btn btn-primary btn-sm" id="redir-run">Simulate</button>
@@ -517,17 +536,40 @@
 
               <div class="wb-sample-paths" id="redir-samples">
                 <button type="button" class="chip-btn" data-path="/api/users/42">/api/users/42</button>
+                <button type="button" class="chip-btn" data-path="/shop?id=42">/shop?id=42</button>
                 <button type="button" class="chip-btn" data-path="/old-blog/hello">/old-blog/hello</button>
+                <button type="button" class="chip-btn" data-path="/promo">/promo</button>
                 <button type="button" class="chip-btn" data-path="/docs/cli">/docs/cli</button>
                 <button type="button" class="chip-btn" data-path="/dashboard/settings">/dashboard/settings</button>
               </div>
 
+              <div class="wb-sim-opts">
+                <label class="wb-toggle">
+                  <input type="checkbox" id="redir-static-exists" />
+                  <span>Simulate existing static file at path (tests <code>!</code> / <code>force = true</code> shadowing)</span>
+                </label>
+                <label class="wb-field wb-field-compact">
+                  <span>Country condition</span>
+                  <select id="redir-country" aria-label="Simulated visitor country">
+                    <option value="">Any (unset)</option>
+                    <option value="us">us (United States)</option>
+                    <option value="gb">gb (United Kingdom)</option>
+                    <option value="de">de (Germany)</option>
+                    <option value="jp">jp (Japan)</option>
+                  </select>
+                </label>
+              </div>
+
               <label class="wb-field">
-                <span><code>_redirects</code> rules (evaluated top-to-bottom)</span>
-                <textarea class="wb-rules-input" id="redir-rules" rows="7" spellcheck="false"># Proxy API traffic to Netlify Functions
+                <span><code>_redirects</code> or <code>[[redirects]]</code> TOML rules (evaluated top-to-bottom)</span>
+                <textarea class="wb-rules-input" id="redir-rules" rows="9" spellcheck="false"># Proxy API traffic to Netlify Functions
 /api/*  /.netlify/functions/:splat  200
-# Permanent redirect for legacy blog
+# Query parameter matching (forced)
+/shop  id=:id  /products/:id  301!
+# Permanent redirect for legacy blog (forced)
 /old-blog/*  /blog/:splat  301!
+# Geo-conditional redirect (test with Country=us)
+/promo  /us-promo  302  Country=us
 # Redirect /docs/:topic to external docs
 /docs/:topic  https://docs.netlify.com/:topic  302
 # SPA fallback (keep last!)
@@ -539,6 +581,7 @@
               <div class="wb-code-head">
                 <span class="wb-code-title">Simulation trace</span>
                 <div class="wb-code-actions">
+                  <button type="button" class="btn-mini" id="redir-convert">To netlify.toml</button>
                   <button type="button" class="btn-mini btn-mini-accent" id="redir-ask-cove">Ask Cove</button>
                 </div>
               </div>
@@ -547,7 +590,55 @@
           </div>
         </div>
 
-        <!-- Panel 3: Netlify CLI Command Forge -->
+        <!-- Panel 3: Headers & Security Inspector -->
+        <div class="wb-panel" id="wb-panel-headers" role="tabpanel" hidden>
+          <div class="wb-grid">
+            <div class="wb-controls">
+              <label class="wb-field">
+                <span>Test URL path</span>
+                <div class="wb-inline-input">
+                  <input type="text" id="hdr-test-path" value="/" placeholder="/" />
+                  <button type="button" class="btn btn-primary btn-sm" id="hdr-run">Inspect</button>
+                </div>
+              </label>
+
+              <div class="wb-sample-paths" id="hdr-samples">
+                <button type="button" class="chip-btn" data-hdr-path="/">/</button>
+                <button type="button" class="chip-btn" data-hdr-path="/index.html">/index.html</button>
+                <button type="button" class="chip-btn" data-hdr-path="/assets/app.js">/assets/app.js</button>
+                <button type="button" class="chip-btn" data-hdr-path="/api/status">/api/status</button>
+              </div>
+
+              <label class="wb-field">
+                <span><code>_headers</code> or <code>[[headers]]</code> TOML rules</span>
+                <textarea class="wb-rules-input" id="hdr-rules" rows="9" spellcheck="false">/*
+  X-Frame-Options: SAMEORIGIN
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  Permissions-Policy: camera=(), geolocation=()
+
+/assets/*
+  Cache-Control: public, max-age=31536000, immutable
+
+/api/*
+  Cache-Control: no-store</textarea>
+              </label>
+            </div>
+
+            <div class="wb-output">
+              <div class="wb-code-head">
+                <span class="wb-code-title">Effective response headers &amp; grade</span>
+                <div class="wb-code-actions">
+                  <button type="button" class="btn-mini" id="hdr-import-studio">Import from Studio</button>
+                  <button type="button" class="btn-mini btn-mini-accent" id="hdr-ask-cove">Ask Cove</button>
+                </div>
+              </div>
+              <div class="wb-sim-result" id="hdr-result" aria-live="polite"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Panel 4: Netlify CLI Command Forge -->
         <div class="wb-panel" id="wb-panel-cli" role="tabpanel" hidden>
           <div class="wb-grid">
             <div class="wb-controls">
@@ -559,9 +650,12 @@
                   <button type="button" class="chip-btn" data-cmd="functions">netlify functions</button>
                   <button type="button" class="chip-btn" data-cmd="env">netlify env</button>
                   <button type="button" class="chip-btn" data-cmd="blobs">netlify blobs</button>
+                  <button type="button" class="chip-btn" data-cmd="login">netlify login</button>
+                  <button type="button" class="chip-btn" data-cmd="init">netlify init</button>
                 </div>
               </div>
 
+              <div class="wb-fields" id="cli-params"></div>
               <div class="wb-toggles" id="cli-flags"></div>
             </div>
 
@@ -575,6 +669,142 @@
               </div>
               <pre class="wb-cli-preview"><code id="cli-preview">netlify dev --port 8888</code></pre>
               <div class="wb-cli-explain" id="cli-explain"></div>
+              <div class="wb-cli-exitcodes">
+                <span>CLI Exit Codes:</span>
+                <code>0 ok</code>
+                <code>1 error</code>
+                <code>2 usage</code>
+                <code>4 needs-input</code>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Grounded Knowledge Explorer & Documentation -->
+      <section class="docs-section" id="docs" aria-labelledby="docs-title">
+        <div class="workbench-head">
+          <div>
+            <p class="eyebrow">DOCUMENTATION &amp; GROUNDED KNOWLEDGE BASE</p>
+            <h2 id="docs-title">How Cove verifies claims, audits configs, and stays safe.</h2>
+          </div>
+          <div class="docs-head-links">
+            <a class="btn btn-muted btn-sm" href="/netlify-ai.md">Raw /netlify-ai.md</a>
+            <a class="btn btn-outline btn-sm" href="https://github.com/1nc0gn30/netlify-bot" rel="noopener noreferrer" target="_blank">Repository Docs</a>
+          </div>
+        </div>
+
+        <div class="arch-grid">
+          <article class="arch-card">
+            <p class="eyebrow">01 · GROUNDED KNOWLEDGE</p>
+            <h3>Query-ranked official docs + CLI checks</h3>
+            <p>Cove caches 14 official Netlify pages (<code>netlify.ai</code>, <code>llms.txt</code>, Server, Functions, Blobs, Redirects, Forms, CLI), ranks relevant docs per question, and verifies CLI claims with read-only <code>--help</code> / <code>--version</code> probes before publishing to <code>/netlify-ai.md</code>.</p>
+          </article>
+          <article class="arch-card">
+            <p class="eyebrow">02 · FAIL-CLOSED SECURITY</p>
+            <h3>Zero shared keys, zero host leakage</h3>
+            <p>Host CLI agents (<code>agy</code>, Hermes, Muse, Grok) are hard-blocked (<code>403</code>) on public or tunneled hosts. Visitors supply tab-only BYOK keys or OpenRouter PKCE; optional Netlify accounts link read-only via AES-256-GCM <code>HttpOnly</code> cookies.</p>
+          </article>
+          <article class="arch-card">
+            <p class="eyebrow">03 · SHARED ENGINE</p>
+            <h3>Browser, HTTP API, and CLI parity</h3>
+            <p>A single zero-dependency module (<code>public/tools-engine.js</code>) drives the interactive Workbench, stateless <code>/api/tools/*</code> endpoints, and the local <code>scripts/cove-audit.mjs</code> repository auditor for CI pipelines.</p>
+          </article>
+        </div>
+
+        <div class="docs-explorer">
+          <div class="docs-search-bar">
+            <label class="sr-only" for="docs-search">Search Cove grounded knowledge</label>
+            <input type="search" id="docs-search" placeholder="Search verified CLI claims &amp; official Netlify docs (e.g. redirects, blobs, server, deploy, --live)…" />
+            <div class="docs-filter-pills" id="docs-filters">
+              <button type="button" class="chip-btn is-active" data-doc-q="">All</button>
+              <button type="button" class="chip-btn" data-doc-q="server">Server</button>
+              <button type="button" class="chip-btn" data-doc-q="functions">Functions</button>
+              <button type="button" class="chip-btn" data-doc-q="redirects">Redirects</button>
+              <button type="button" class="chip-btn" data-doc-q="blobs">Blobs</button>
+              <button type="button" class="chip-btn" data-doc-q="cli">CLI</button>
+              <button type="button" class="chip-btn" data-doc-q="preview">Previews</button>
+            </div>
+          </div>
+          <div class="docs-results-meta" id="docs-results-meta" aria-live="polite">Loading grounded knowledge index…</div>
+          <div class="docs-results" id="docs-results"></div>
+        </div>
+
+        <div class="docs-ref">
+          <div class="docs-ref-head">
+            <div>
+              <p class="eyebrow">DEVELOPER &amp; AGENT REFERENCE</p>
+              <h3>Endpoints, CLI auditor, and chat slash commands</h3>
+            </div>
+            <div class="workbench-tabs" role="tablist" aria-label="Reference views">
+              <button type="button" class="wb-tab is-active" role="tab" data-ref-tab="api" aria-selected="true">HTTP API</button>
+              <button type="button" class="wb-tab" role="tab" data-ref-tab="cli" aria-selected="false">CLI Auditor</button>
+              <button type="button" class="wb-tab" role="tab" data-ref-tab="slash" aria-selected="false">Slash Commands</button>
+            </div>
+          </div>
+
+          <div class="ref-panel" id="ref-panel-api" role="tabpanel">
+            <div class="ref-table-wrap">
+              <table class="ref-table">
+                <thead>
+                  <tr>
+                    <th>Method &amp; Route</th>
+                    <th>Access</th>
+                    <th>Purpose</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr><td><code>GET /api/health</code></td><td>Public</td><td>Service health and local-agent gate status.</td></tr>
+                  <tr><td><code>GET /api/status</code></td><td>Public</td><td>Provider availability, CLI version (local), and knowledge freshness.</td></tr>
+                  <tr><td><code>GET /api/providers</code></td><td>Public</td><td>Cloud catalog (OpenRouter PKCE + BYOK) and localhost-only CLIs.</td></tr>
+                  <tr><td><code>POST /api/chat</code></td><td>Public (BYOK)</td><td>Grounded streaming SSE (or <code>?stream=0</code> JSON) chat with query-ranked docs.</td></tr>
+                  <tr><td><code>GET /api/knowledge?q=…</code></td><td>Public</td><td>Search verified CLI claims and cached official Netlify documentation.</td></tr>
+                  <tr><td><code>POST /api/tools/lint-toml</code></td><td>Public</td><td>Parse, score, lint, and optionally <code>fix: true</code> any <code>netlify.toml</code>.</td></tr>
+                  <tr><td><code>POST /api/tools/simulate-redirects</code></td><td>Public</td><td>Trace <code>_redirects</code> / TOML rules with splats, query, conditions, and static shadowing.</td></tr>
+                  <tr><td><code>POST /api/tools/inspect-headers</code></td><td>Public</td><td>Evaluate effective headers for any URL path and grade security posture.</td></tr>
+                  <tr><td><code>GET /netlify-ai.md</code></td><td>Public</td><td>Shareable Markdown guide containing only verified CLI claims and source-backed notes.</td></tr>
+                  <tr><td><code>POST /api/research</code></td><td>Localhost only</td><td>Refresh 14 official docs, run read-only CLI checks, and rebuild <code>/netlify-ai.md</code>.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="ref-panel" id="ref-panel-cli" role="tabpanel" hidden>
+            <p class="ref-intro">Run Cove's deterministic repository auditor locally or in GitHub Actions to catch broken redirects, hardcoded secrets, missing security headers, and SEO/accessibility regressions before deploying:</p>
+            <div class="ref-code-grid">
+              <div class="wb-output">
+                <div class="wb-code-head">
+                  <span class="wb-code-title">Audit current repository</span>
+                  <button type="button" class="btn-mini" data-copy-text="npm run audit">Copy</button>
+                </div>
+                <pre class="wb-cli-preview"><code>npm run audit
+# or target any Netlify project:
+node scripts/cove-audit.mjs ../my-site --test-path /api/users --headers-path /</code></pre>
+              </div>
+              <div class="wb-output">
+                <div class="wb-code-head">
+                  <span class="wb-code-title">Machine-readable JSON &amp; Auto-Fix</span>
+                  <button type="button" class="btn-mini" data-copy-text="node scripts/cove-audit.mjs . --json">Copy</button>
+                </div>
+                <pre class="wb-cli-preview"><code>node scripts/cove-audit.mjs . --json
+# apply safe deterministic fixes to netlify.toml:
+node scripts/cove-audit.mjs . --fix</code></pre>
+              </div>
+            </div>
+          </div>
+
+          <div class="ref-panel" id="ref-panel-slash" role="tabpanel" hidden>
+            <div class="slash-ref-grid">
+              <div class="slash-ref-item"><code>/docs &lt;topic&gt;</code><span>Search grounded Netlify docs &amp; verified CLI claims in chat (no API key needed)</span></div>
+              <div class="slash-ref-item"><code>/toml</code><span>Jump to netlify.toml Studio, Linter &amp; Auto-Fixer</span></div>
+              <div class="slash-ref-item"><code>/redirects</code><span>Jump to Redirect &amp; Rewrite Simulator + TOML Transpiler</span></div>
+              <div class="slash-ref-item"><code>/headers</code><span>Jump to Headers &amp; Security Grade Inspector</span></div>
+              <div class="slash-ref-item"><code>/cli</code><span>Jump to Netlify CLI Command Forge</span></div>
+              <div class="slash-ref-item"><code>/providers</code><span>Open AI Providers drawer (OpenRouter PKCE &amp; BYOK)</span></div>
+              <div class="slash-ref-item"><code>/status</code><span>Post live Cove telemetry snapshot into chat</span></div>
+              <div class="slash-ref-item"><code>/boop</code><span>Ping Buoy diagnostics and cycle Netlify tips</span></div>
+              <div class="slash-ref-item"><code>/theme</code><span>Toggle Warm Cream Editorial / Obsidian Dark mode</span></div>
+              <div class="slash-ref-item"><code>/clear</code><span>Start a clean conversation thread</span></div>
             </div>
           </div>
         </div>
@@ -646,7 +876,7 @@
     <script src="./mascot.js" defer></script>
     <script src="./account.js" defer></script>
     <script src="./providers.js" defer></script>
-    <script src="./workbench.js" defer></script>
+    <script type="module" src="./workbench.js"></script>
     <script src="./app.js" defer></script>
   </body>
 </html>

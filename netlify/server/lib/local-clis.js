@@ -4,7 +4,7 @@
  * a timeout, and no shell. Only binaries that actually run are advertised.
  */
 import { spawn } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { closeSync, existsSync, openSync, readSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir, homedir } from "node:os";
 import { dirname, join } from "node:path";
@@ -21,18 +21,42 @@ function firstExisting(paths) {
   return null;
 }
 
-function looksLikeHarness(bin) {
+function readHeadSnippet(bin, maxBytes = 2048) {
+  let fd = null;
   try {
-    const head = readFileSync(bin, { encoding: "utf8" }).slice(0, 2000);
-    if (/Sovereign Agent|Official Terminal CLI Harness|not installed yet/i.test(head)) return true;
-    if (/gatekeep codex|Mandatory Gatekeeper Wrapper/i.test(head)) return true;
+    fd = openSync(bin, "r");
+    const buf = Buffer.alloc(maxBytes);
+    const bytesRead = readSync(fd, buf, 0, maxBytes, 0);
+    if (bytesRead <= 0) return "";
+    const slice = buf.subarray(0, bytesRead);
+    // ELF binaries or files with NUL bytes are native executables, never shell harnesses.
+    if (bytesRead >= 4 && slice[0] === 0x7f && slice[1] === 0x45 && slice[2] === 0x4c && slice[3] === 0x46) {
+      return null;
+    }
+    if (slice.includes(0)) return null;
+    return slice.toString("utf8");
   } catch {
-    /* binary or unreadable — treat as a real executable */
+    return null;
+  } finally {
+    if (fd !== null) {
+      try {
+        closeSync(fd);
+      } catch {
+        /* ignore close errors */
+      }
+    }
   }
+}
+
+function looksLikeHarness(bin) {
+  const head = readHeadSnippet(bin, 2048);
+  if (!head) return false;
+  if (/Sovereign Agent|Official Terminal CLI Harness|not installed yet/i.test(head)) return true;
+  if (/gatekeep codex|Mandatory Gatekeeper Wrapper/i.test(head)) return true;
   return false;
 }
 
-function runTimed(bin, args, { timeoutMs = 2500 } = {}) {
+function runTimed(bin, args, { timeoutMs = 4500 } = {}) {
   return new Promise((resolve) => {
     let out = "";
     let settled = false;
@@ -78,7 +102,12 @@ const RECIPES = {
     id: "agy",
     label: "agy",
     detail: "Local CLI already powering Cove, run with --print and --sandbox.",
-    bins: [process.env.AGY_PATH, join(HOME_BIN, "agy")],
+    bins: [
+      process.env.AGY_PATH,
+      join(homedir(), ".gemini/antigravity-cli/bin/agy"),
+      join(HOME_BIN, "agy"),
+      "/usr/local/bin/agy",
+    ],
     versionArgs: ["--version"],
     args({ prompt, cwd }) {
       return ["--print", prompt, "--sandbox", "--disable-slash-commands", "--output-format", "text", "--add-dir", cwd];

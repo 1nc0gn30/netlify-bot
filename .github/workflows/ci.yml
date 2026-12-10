@@ -16,6 +16,8 @@ jobs:
           node-version: "24"
           cache: npm
       - run: npm ci
-      - name: Run unit & guardrail suites
+      - name: Run unit, tools-engine & guardrail suites
         run: |
-          node --test test/bridge.test.js test/cove.test.js tests/test_app.mjs
+          node --test test/bridge.test.js test/cove.test.js test/tools-engine.test.js tests/test_app.mjs
+      - name: Run Cove CLI repo audit
+        run: npm run audit

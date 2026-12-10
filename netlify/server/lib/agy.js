@@ -9,9 +9,15 @@ import { authorizeTool, leaseEnv, probeBridge, releaseLease } from "./signal-bri
 import { localAgentsOptedIn } from "./local-access.js";
 
 function resolveAgy() {
-  if (process.env.AGY_PATH && existsSync(process.env.AGY_PATH)) return process.env.AGY_PATH;
-  const home = join(homedir(), ".local/bin/agy");
-  if (existsSync(home)) return home;
+  const candidates = [
+    process.env.AGY_PATH,
+    join(homedir(), ".gemini/antigravity-cli/bin/agy"),
+    join(homedir(), ".local/bin/agy"),
+    "/usr/local/bin/agy",
+  ];
+  for (const candidate of candidates) {
+    if (candidate && existsSync(candidate)) return candidate;
+  }
   return "agy";
 }
 

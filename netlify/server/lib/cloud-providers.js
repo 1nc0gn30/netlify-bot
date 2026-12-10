@@ -206,7 +206,7 @@ export function createCloudProvider(entry) {
           : "https://openrouter.ai/api/v1/chat/completions";
       const headers = authHeader(apiKey);
       if (entry.id === "openrouter") {
-        headers["HTTP-Referer"] = "https://cove--cove-netlify-bot.netlify.live";
+        headers["HTTP-Referer"] = (process.env.COVE_PUBLIC_ORIGIN || "https://cove-netlify-bot.netlify.app").replace(/\/$/, "");
         headers["X-Title"] = "Cove";
       }
       const res = await fetchJson(url, {

@@ -11,6 +11,8 @@
     "dev": "netlify dev --no-open --port 8971",
     "dev:live": "netlify dev --live=cove --no-open --port 8971",
     "test": "node --test test/*.test.js",
+    "test:all": "node --test test/*.test.js tests/test_app.mjs",
+    "audit": "node scripts/cove-audit.mjs .",
     "gitleaks": "gitleaks detect --source . --no-git -v"
   },
   "dependencies": {

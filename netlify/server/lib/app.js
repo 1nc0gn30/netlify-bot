@@ -1,5 +1,5 @@
 import { assertInput, assertRateLimit, bufferResponse, getSessionId, json, LIMITS, text, withConcurrency } from "./guards.js";
-import { buildPromptKnowledge, ensureFresh, knowledgeStatus, readCommunityGuide, refreshOfficialSources } from "./knowledge.js";
+import { buildPromptKnowledge, ensureFresh, knowledgeStatus, readCommunityGuide, refreshOfficialSources, searchKnowledge } from "./knowledge.js";
 import { AgyProvider } from "./agy.js";
 import { EchoProvider, getProvider, listProviders, registerProvider, providerCatalog } from "./providers.js";
 import { buildPrompt } from "./prompt.js";
@@ -8,6 +8,14 @@ import { getCliVersion } from "./cli-test.js";
 import { keywordAnalyze, analyzePrompt, parseAnalyzeReply } from "./tags.js";
 import { handleNetlifyAccount, accountContextText, ensureAccountLoaded } from "./netlify-account.js";
 import { detectLocalClis } from "./local-clis.js";
+import {
+  autoFixNetlifyToml,
+  convertRedirectsToToml,
+  convertTomlRedirectsToFile,
+  inspectHeaders,
+  lintNetlifyToml,
+  simulateRedirects,
+} from "./netlify-tools.js";
 import {
   inspectLocalAccess,
   isLocalProviderId,
@@ -133,7 +141,12 @@ async function prepareChat(req) {
     };
     throw error;
   }
-  const knowledge = await buildPromptKnowledge();
+  const latestQuery = messages
+    .slice(-3)
+    .filter((m) => m.role === "user")
+    .map((m) => m.content)
+    .join(" ");
+  const knowledge = await buildPromptKnowledge({ query: latestQuery });
   await ensureAccountLoaded(req, sessionId);
   const systemPrompt = buildPrompt({
     knowledge: knowledge.text,
@@ -339,7 +352,8 @@ async function handleAnalyze(req) {
   if (!provider || (isLocalProviderId(provider.id) && !access.allowed)) {
     return json({ ok: true, ...fallback, source: "keywords" });
   }
-  const ready = await provider.available({ localAccess: access.allowed });
+  const apiKey = takeApiKey(payload);
+  const ready = await provider.available({ apiKey, localAccess: access.allowed });
   if (!ready.ok) return json({ ok: true, ...fallback });
   const { systemPrompt, userContent } = analyzePrompt(messages);
   const combinedPrompt = `${systemPrompt}\n\nConversation:\n${userContent}`;
@@ -350,6 +364,7 @@ async function handleAnalyze(req) {
     for await (const chunk of provider.stream({
       messages: [{ role: "user", content: userContent }],
       systemPrompt: combinedPrompt,
+      apiKey,
       signal: abort.signal,
       timeoutMs: 25_000,
       localAccess: access.allowed,
@@ -362,6 +377,22 @@ async function handleAnalyze(req) {
   } finally {
     clearTimeout(timer);
   }
+}
+
+async function readToolBody(req, maxChars = 40_000) {
+  const payload = await req.json().catch(() => null);
+  if (!payload || typeof payload !== "object") {
+    const err = new Error("Expected a JSON body.");
+    err.status = 400;
+    throw err;
+  }
+  const serialized = JSON.stringify(payload);
+  if (serialized.length > maxChars) {
+    const err = new Error(`Payload exceeds ${maxChars} characters.`);
+    err.status = 413;
+    throw err;
+  }
+  return payload;
 }
 
 export async function handleRequest(req) {
@@ -400,6 +431,12 @@ export async function handleRequest(req) {
       if (wantsStream(req)) return await handleChatStream(req);
       return await handleChatJson(req);
     }
+    if (pathname === "/api/knowledge" && req.method === "GET") {
+      const q = url.searchParams.get("q") || "";
+      const limit = Number.parseInt(url.searchParams.get("limit") || "12", 10) || 12;
+      const result = await searchKnowledge({ query: q, limit });
+      return json({ ok: true, ...result });
+    }
     if (pathname === "/api/knowledge/refresh" && req.method === "POST") {
       const access = inspectLocalAccess(req);
       if (!access.allowed) throw localAgentsForbiddenError(access);
@@ -407,6 +444,34 @@ export async function handleRequest(req) {
       assertRateLimit(sessionId);
       const result = await refreshOfficialSources({ reason: "manual" });
       return json({ ok: true, ...result });
+    }
+    if (pathname === "/api/tools/lint-toml" && req.method === "POST") {
+      const payload = await readToolBody(req);
+      const toml = typeof payload.toml === "string" ? payload.toml : "";
+      const result = lintNetlifyToml(toml);
+      const extra = payload.fix ? { autoFix: autoFixNetlifyToml(toml) } : {};
+      return json({ ok: true, ...result, ...extra });
+    }
+    if (pathname === "/api/tools/simulate-redirects" && req.method === "POST") {
+      const payload = await readToolBody(req);
+      const rules = typeof payload.rules === "string" ? payload.rules : "";
+      const testPath = typeof payload.path === "string" ? payload.path : "/";
+      const sim = simulateRedirects(rules, testPath, {
+        staticFileExists: Boolean(payload.staticFileExists),
+        country: payload.country || "",
+        language: payload.language || "",
+        role: payload.role || "",
+      });
+      let converted = null;
+      if (payload.convertTo === "toml") converted = convertRedirectsToToml(rules);
+      else if (payload.convertTo === "_redirects") converted = convertTomlRedirectsToFile(rules);
+      return json({ ok: true, ...sim, ...(converted !== null ? { converted } : {}) });
+    }
+    if (pathname === "/api/tools/inspect-headers" && req.method === "POST") {
+      const payload = await readToolBody(req);
+      const headersText = typeof payload.headers === "string" ? payload.headers : "";
+      const testPath = typeof payload.path === "string" ? payload.path : "/";
+      return json({ ok: true, ...inspectHeaders(headersText, testPath) });
     }
     if (pathname === "/api/conversations/analyze" && req.method === "POST") {
       return await handleAnalyze(req);

@@ -1,0 +1,144 @@
+# Cove HTTP API Reference
+
+Base URL:
+- **Production**: `https://cove-netlify-bot.netlify.app`
+- **Local dev**: `http://localhost:8971`
+
+All JSON endpoints include `Cache-Control: no-store` and explicit `Content-Length`. Pass a stable session identifier via the `x-cove-session` header (`[a-zA-Z0-9_-]{8,80}`) for per-session rate limiting and Netlify account linking.
+
+---
+
+## Health, Status & Providers
+
+### `GET /api/health`
+Returns service uptime metadata and whether localhost agent access is permitted for the caller.
+
+```bash
+curl -s http://localhost:8971/api/health
+```
+
+```json
+{
+  "ok": true,
+  "name": "Cove",
+  "startedAt": "2026-12-09T20:40:00.000Z",
+  "localAgentsOptedIn": false,
+  "localAccessAllowed": false,
+  "localAccessReasons": ["COVE_LOCAL_AGENTS is not enabled on the server."]
+}
+```
+
+### `GET /api/status`
+Returns active provider readiness, installed Netlify CLI version (localhost-only), and knowledge base freshness.
+
+### `GET /api/providers`
+Returns available cloud providers (`openrouter`, `openai`, `anthropic`, `google`, `xai`), local CLIs (localhost + `COVE_LOCAL_AGENTS=1` only), and Signal Bridge transport status.
+
+---
+
+## Grounded Chat & Conversation Analysis
+
+### `POST /api/chat`
+Sends a grounded Netlify question to the selected provider.
+
+- **Streaming SSE**: Send `Accept: text/event-stream` (default for the web UI). Emits newline-delimited `data: {...}\n\n` JSON frames:
+  - `{"type":"status","state":"thinking","provider":"openrouter","knowledgeAt":"..."}`
+  - `{"type":"token","text":"..."}`
+  - `{"type":"done","text":"<full reply>"}`
+  - `{"type":"error","error":"...","status":502}`
+- **Buffered JSON**: Append `?stream=0` and send `Accept: application/json`.
+
+**Request body:**
+```json
+{
+  "provider": "openrouter",
+  "apiKey": "sk-or-v1-...",
+  "messages": [
+    { "role": "user", "content": "How do I proxy /api/* to Netlify Functions?" }
+  ]
+}
+```
+
+**Limits (`netlify/server/lib/guards.js`):**
+- Max `8` requests per `10 minutes` per `x-cove-session` (`429` on excess)
+- Max `24` messages, `6000` total input characters, `8000` chars per message (`400` on excess)
+- Max `2` concurrent in-flight chat streams (`429` on excess)
+
+### `POST /api/conversations/analyze`
+Generates a short title (≤ 8 words) and 1–3 topic tags (`Deploys`, `Functions`, `Server`, `Redirects`, `Forms`, `Blobs`, `DNS/Domains`, `CLI`, `Billing`, `Debugging`). Falls back deterministically to keyword analysis when no provider key is present.
+
+---
+
+## Knowledge & Research
+
+### `GET /api/knowledge?q=<query>&limit=<1..30>`
+Searches Cove's verified CLI claims (`knowledge/netlify-ai.md`) and 14 cached official Netlify docs. Works publicly with zero API keys.
+
+```bash
+curl -s "https://cove-netlify-bot.netlify.app/api/knowledge?q=redirects&limit=5"
+```
+
+### `GET /netlify-ai.md`
+Returns the shareable Markdown guide containing verified CLI claims, source-backed notes, and changelog.
+
+### `POST /api/knowledge/refresh` *(Localhost + `COVE_LOCAL_AGENTS=1` only)*
+Re-fetches all 14 official Netlify docs into `knowledge/cache/`. Returns `403` on public or tunneled hosts.
+
+### `POST /api/research` *(Localhost + `COVE_LOCAL_AGENTS=1` only)*
+Refreshes official docs, runs read-only `netlify --version` / `--help` verification probes, and regenerates `knowledge/netlify-ai.md`. Returns `409` if a research job is already running, `403` on public hosts.
+
+---
+
+## Deterministic Tooling APIs (`/api/tools/*`)
+
+Stateless, pure-JS endpoints backed by `public/tools-engine.js`. No API keys or localhost opt-in required; payloads capped at 40,000 characters.
+
+### `POST /api/tools/lint-toml`
+Parses, scores (`0–100`, grade `A+`–`F`), and lints a `netlify.toml` string. Pass `"fix": true` to also return deterministic auto-fixes.
+
+```bash
+curl -s -X POST http://localhost:8971/api/tools/lint-toml \
+  -H 'content-type: application/json' \
+  -d '{"toml":"[build]\n  command = \"npm run build\"\n","fix":true}'
+```
+
+### `POST /api/tools/simulate-redirects`
+Evaluates `_redirects` or `[[redirects]]` TOML rules against a request path (including query params, geo/role conditions, and static-file shadowing). Pass `"convertTo": "toml"` or `"convertTo": "_redirects"` to transpile rules in the same call.
+
+```bash
+curl -s -X POST http://localhost:8971/api/tools/simulate-redirects \
+  -H 'content-type: application/json' \
+  -d '{
+    "rules": "/api/* /.netlify/functions/:splat 200\n/about /company 301\n/* /index.html 200",
+    "path": "/about",
+    "staticFileExists": true,
+    "convertTo": "toml"
+  }'
+```
+
+### `POST /api/tools/inspect-headers`
+Evaluates `_headers` or `[[headers]]` TOML blocks against a route path, merges effective headers, and grades security/caching posture.
+
+```bash
+curl -s -X POST http://localhost:8971/api/tools/inspect-headers \
+  -H 'content-type: application/json' \
+  -d '{
+    "headers": "/*\n  X-Frame-Options: SAMEORIGIN\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: strict-origin-when-cross-origin\n",
+    "path": "/"
+  }'
+```
+
+---
+
+## Read-Only Netlify Account Linking (`/api/netlify/*`)
+
+| Endpoint | Method | Purpose |
+| --- | --- | --- |
+| `/api/netlify/status` | `GET` | Current link status, OAuth readiness, redirect URI, and cached sites |
+| `/api/netlify/sites?refresh=1` | `GET` | Force-refresh up to 20 sites and latest published deploy status |
+| `/api/netlify/cli/request` | `POST` | Create a Netlify CLI OAuth ticket (`response_type=ticket`) |
+| `/api/netlify/cli/check?ticket=<id>` | `GET` | Poll ticket authorization and seal token into `cove_nf_link` cookie |
+| `/api/netlify/oauth/start` | `POST` | Begin Web OAuth 2.0 flow with HMAC-signed `state` |
+| `/api/netlify/oauth/callback` | `GET` | Exchange authorization code and set AES-256-GCM `HttpOnly` cookie |
+| `/api/netlify/token` | `POST` | Verify a personal access token and seal into `cove_nf_link` cookie |
+| `/api/netlify/disconnect` | `POST` | Remove linked session and clear `cove_nf_link` cookie |

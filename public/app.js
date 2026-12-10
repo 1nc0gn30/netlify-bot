@@ -83,10 +83,16 @@ function renderMarkdown(raw) {
   const fences = [];
   let text = String(raw).replace(/```([a-zA-Z0-9_.+-]+)?\r?\n([\s\S]*?)```/g, (_, lang, code) => {
     const i = fences.length;
+    const rawLang = String(lang || "code").toLowerCase();
     const cleanLang = escapeHtml(lang || "code");
     const cleanCode = escapeHtml(code.trimEnd());
+    const loadAction = rawLang === "toml"
+      ? `<button type="button" class="copy-code load-studio" data-load-toml="1">Load in Studio</button>`
+      : (rawLang === "redirects" || rawLang === "_redirects")
+        ? `<button type="button" class="copy-code load-studio" data-load-redirects="1">Test in Simulator</button>`
+        : "";
     fences.push(
-      `<div class="code-wrap"><div class="code-bar"><span>${cleanLang}</span><button type="button" class="copy-code" data-copy-code="1">Copy</button></div><pre><code class="lang-${cleanLang}">${cleanCode}</code></pre></div>`
+      `<div class="code-wrap"><div class="code-bar"><span>${cleanLang}</span><div class="code-bar-actions">${loadAction}<button type="button" class="copy-code" data-copy-code="1">Copy</button></div></div><pre><code class="lang-${cleanLang}">${cleanCode}</code></pre></div>`
     );
     return `\u0000FENCE${i}\u0000`;
   });
@@ -96,6 +102,7 @@ function renderMarkdown(raw) {
   text = text.replace(/`([^`]+)`/g, "<code>$1</code>");
   text = text.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
   text = text.replace(/(^|\n)- (.+)/g, "$1<li>$2</li>");
+  text = text.replace(/(^|\n)\d+\.\s+(.+)/g, "$1<li>$2</li>");
   text = text.replace(/(<li>.*<\/li>\n?)+/g, (m) => `<ul>${m}</ul>`);
   text = text.replace(/\[([^\]]+)\]\((https?:[^)]+)\)/g, '<a href="$2" rel="noopener noreferrer" target="_blank">$1</a>');
   text = text
@@ -132,8 +139,31 @@ function addBubble(role, content, { streaming = false } = {}) {
   return { li, body };
 }
 
-/* Delegate copy buttons inside transcript */
+/* Delegate copy & workbench-load buttons inside transcript */
 els.transcript?.addEventListener("click", async (e) => {
+  const loadTomlBtn = e.target.closest("[data-load-toml]");
+  if (loadTomlBtn) {
+    const code = loadTomlBtn.closest(".code-wrap")?.querySelector("code")?.textContent || "";
+    window.CoveWorkbench?.loadTomlIntoStudio?.(code);
+    return;
+  }
+  const loadRedirBtn = e.target.closest("[data-load-redirects]");
+  if (loadRedirBtn) {
+    const code = loadRedirBtn.closest(".code-wrap")?.querySelector("code")?.textContent || "";
+    window.CoveWorkbench?.loadRedirectsIntoSimulator?.(code);
+    return;
+  }
+  const openProvBtn = e.target.closest("[data-open-providers]");
+  if (openProvBtn) {
+    window.CoveAccount?.showAccountTab?.("providers");
+    window.CoveAccount?.openDrawer?.();
+    return;
+  }
+  const docsJumpBtn = e.target.closest("[data-search-docs-query]");
+  if (docsJumpBtn) {
+    runSlashCommand(`/docs ${docsJumpBtn.dataset.searchDocsQuery || ""}`);
+    return;
+  }
   const codeBtn = e.target.closest("[data-copy-code]");
   if (codeBtn) {
     const code = codeBtn.closest(".code-wrap")?.querySelector("code")?.textContent || "";
@@ -338,10 +368,47 @@ async function readErrorMessage(res) {
 }
 
 /* ---- Slash Commands ---- */
+async function runDocsSearchInChat(query) {
+  const q = String(query || "").trim();
+  if (!q) {
+    document.getElementById("docs")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    window.CoveMascot?.say?.("Opened Grounded Documentation Explorer.");
+    return;
+  }
+  document.querySelector(".chat-card")?.classList.add("is-chatting");
+  addBubble("user", `/docs ${q}`);
+  const bubble = addBubble("assistant", "Searching grounded docs…", { streaming: true });
+  setState("thinking", { speech: `Searching grounded Netlify docs for "${q}"…` });
+  try {
+    const data = await api(`/api/knowledge?q=${encodeURIComponent(q)}&limit=5`);
+    const matches = data.matches || [];
+    if (!matches.length) {
+      bubble.body.innerHTML = renderMarkdown(`No grounded matches found for \`${q}\`. Try \`/docs redirects\`, \`/docs blobs\`, \`/docs server\`, or \`/docs deploy\`.`);
+      setState("idle");
+      return;
+    }
+    const md = [
+      `### Grounded docs for \`${q}\``,
+      ...matches.map((m) => `- **${m.title}** (${m.kind === "verified-claim" ? "CLI verified" : "Official doc"}): ${m.snippet}${/^https?:\/\//.test(m.url) ? ` — [source](${m.url})` : ""}`),
+    ].join("\n");
+    bubble.body.innerHTML = renderMarkdown(md);
+    setState("success", { speech: `Found ${matches.length} grounded match(es) — no API key needed.` });
+  } catch (err) {
+    bubble.body.innerHTML = renderMarkdown(`Could not reach \`/api/knowledge\`: ${err.message}. Browse the Documentation Explorer below.`);
+    setState("error");
+  } finally {
+    bubble.body.classList.remove("streaming");
+    scrollTranscript();
+  }
+}
+
 const SLASH_COMMANDS = [
-  { cmd: "/toml", desc: "Open netlify.toml Studio & Linter", run: () => { window.CoveWorkbench?.openTool?.("toml"); document.getElementById("workbench")?.scrollIntoView({ behavior: "smooth" }); } },
-  { cmd: "/redirects", desc: "Open Redirect & Rewrite Simulator", run: () => { window.CoveWorkbench?.openTool?.("redirects"); document.getElementById("workbench")?.scrollIntoView({ behavior: "smooth" }); } },
+  { cmd: "/docs", desc: "Search grounded Netlify docs in chat (no API key needed)", run: (arg) => runDocsSearchInChat(arg) },
+  { cmd: "/toml", desc: "Open netlify.toml Studio, Linter & Auto-Fixer", run: () => { window.CoveWorkbench?.openTool?.("toml"); document.getElementById("workbench")?.scrollIntoView({ behavior: "smooth" }); } },
+  { cmd: "/redirects", desc: "Open Redirect & Rewrite Simulator + TOML Transpiler", run: () => { window.CoveWorkbench?.openTool?.("redirects"); document.getElementById("workbench")?.scrollIntoView({ behavior: "smooth" }); } },
+  { cmd: "/headers", desc: "Open Headers & Security Grade Inspector", run: () => { window.CoveWorkbench?.openTool?.("headers"); document.getElementById("workbench")?.scrollIntoView({ behavior: "smooth" }); } },
   { cmd: "/cli", desc: "Open Netlify CLI Command Forge", run: () => { window.CoveWorkbench?.openTool?.("cli"); document.getElementById("workbench")?.scrollIntoView({ behavior: "smooth" }); } },
+  { cmd: "/providers", desc: "Configure AI provider (OpenRouter PKCE or BYOK)", run: () => { window.CoveAccount?.showAccountTab?.("providers"); window.CoveAccount?.openDrawer?.(); } },
   { cmd: "/status", desc: "Print live Cove telemetry in chat", run: () => {
     const p = els.statusProvider?.textContent || "unknown";
     const c = els.statusCli?.textContent || "unknown";
@@ -376,13 +443,16 @@ function renderSlashMenu(filter = "") {
 }
 
 function runSlashCommand(input) {
-  const token = String(input || "").trim().split(/\s+/)[0].toLowerCase();
+  const trimmed = String(input || "").trim();
+  const spaceIdx = trimmed.indexOf(" ");
+  const token = (spaceIdx === -1 ? trimmed : trimmed.slice(0, spaceIdx)).toLowerCase();
+  const arg = spaceIdx === -1 ? "" : trimmed.slice(spaceIdx + 1).trim();
   const found = SLASH_COMMANDS.find((c) => c.cmd === token);
   if (!found) return false;
   els.prompt.value = "";
   autoGrowPrompt();
   closeSlashMenu();
-  found.run();
+  found.run(arg);
   return true;
 }
 
@@ -485,8 +555,15 @@ async function sendQuestion(text) {
       if (!reply.trim() && state.messages.length && state.messages[state.messages.length - 1]?.role === "user") {
         state.messages.pop();
       }
-      assistant.body.innerHTML = renderMarkdown(`I hit a snag: ${err.message}`);
-      setState("error", { speech: "Hit a snag — check your provider key or network." });
+      const needsAuth = /credential|api key|provider|openrouter|local agents/i.test(String(err.message || ""));
+      const recovery = needsAuth
+        ? `<div class="error-actions">
+             <button type="button" class="followup-chip is-tool" data-open-providers="1">Configure AI Provider →</button>
+             <button type="button" class="followup-chip" data-search-docs-query="${escapeHtml(content.slice(0, 80))}">Search Grounded Docs instead</button>
+           </div>`
+        : "";
+      assistant.body.innerHTML = `${renderMarkdown(`I hit a snag: ${err.message}`)}${recovery}`;
+      setState("error", { speech: needsAuth ? "No provider key set — open Providers or search /docs offline." : "Hit a snag — check your provider key or network." });
     }
   } finally {
     state.abortController = null;

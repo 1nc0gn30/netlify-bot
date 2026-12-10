@@ -100,9 +100,16 @@ async function analyzeCurrent() {
   const seq = (analyzeSeq.get(item) || 0) + 1;
   analyzeSeq.set(item, seq);
   try {
+    const body = { messages: usable.slice(-12) };
+    if (window.CoveProviders) {
+      const pid = window.CoveProviders.currentId();
+      if (pid) body.provider = pid;
+      const key = window.CoveProviders.keyForCurrent();
+      if (key) body.apiKey = key;
+    }
     const result = await hooks.api("/api/conversations/analyze", {
       method: "POST",
-      body: JSON.stringify({ messages: usable.slice(-12) }),
+      body: JSON.stringify(body),
     });
     if (analyzeSeq.get(item) !== seq) return item;
     if (!convoState.items.includes(item)) return item;

@@ -131,22 +131,192 @@ export async function writeCommunityGuide(markdown) {
   await writeFile(communityGuidePath, markdown.endsWith("\n") ? markdown : `${markdown}\n`);
 }
 
-export async function buildPromptKnowledge({ maxChars = 48_000 } = {}) {
+const STOPWORDS = new Set([
+  "the", "and", "for", "with", "that", "this", "from", "what", "when", "where",
+  "how", "does", "into", "your", "about", "have", "will", "should", "would",
+  "could", "can", "are", "was", "were", "not", "but", "use", "using", "netlify",
+]);
+
+function tokenizeQuery(query) {
+  return [...new Set(
+    String(query || "")
+      .toLowerCase()
+      .replace(/[^a-z0-9._:/-]+/g, " ")
+      .split(/\s+/)
+      .filter((tok) => tok.length >= 2 && !STOPWORDS.has(tok)),
+  )];
+}
+
+function scoreSource(source, text, terms) {
+  if (!terms.length) return 0;
+  const idLower = String(source.id || "").toLowerCase();
+  const titleLower = String(source.title || "").toLowerCase();
+  const bodyLower = String(text || "").toLowerCase();
+  let score = 0;
+  for (const term of terms) {
+    if (idLower.includes(term)) score += 12;
+    if (titleLower.includes(term)) score += 8;
+    let idx = 0;
+    let hits = 0;
+    while (hits < 8) {
+      const next = bodyLower.indexOf(term, idx);
+      if (next === -1) break;
+      hits += 1;
+      idx = next + term.length;
+    }
+    score += hits * 2;
+  }
+  return score;
+}
+
+function extractSnippet(text, terms, maxLen = 240) {
+  const clean = String(text || "").replace(/\r\n/g, "\n").trim();
+  if (!clean) return "";
+  const lower = clean.toLowerCase();
+  let bestIdx = -1;
+  for (const term of terms) {
+    const idx = lower.indexOf(term);
+    if (idx !== -1 && (bestIdx === -1 || idx < bestIdx)) bestIdx = idx;
+  }
+  if (bestIdx === -1) {
+    const firstPara = clean.split(/\n{2,}/).find((p) => !p.startsWith("#") && !p.startsWith("Source:") && !p.startsWith("Fetched:")) || clean;
+    return firstPara.replace(/\s+/g, " ").trim().slice(0, maxLen);
+  }
+  const start = Math.max(0, bestIdx - 70);
+  const slice = clean.slice(start, start + maxLen).replace(/\s+/g, " ").trim();
+  return `${start > 0 ? "…" : ""}${slice}${start + maxLen < clean.length ? "…" : ""}`;
+}
+
+export function parseVerifiedClaims(markdown) {
+  const text = String(markdown || "");
+  const claims = [];
+  const sectionMatch = text.match(/## Verified claims\s*\n([\s\S]*?)(?:\n## |$)/);
+  if (!sectionMatch) return claims;
+  const blocks = sectionMatch[1].split(/\n###\s+/).filter((b) => b.trim());
+  for (const block of blocks) {
+    const lines = block.trim().split(/\r?\n/);
+    const id = (lines[0] || "").trim();
+    if (!id) continue;
+    const testLine = lines.find((l) => l.startsWith("- Test:")) || "";
+    const resultLine = lines.find((l) => l.startsWith("- Result:")) || "";
+    const excerptLine = lines.find((l) => l.startsWith("- Excerpt:")) || "";
+    const claimLines = lines
+      .slice(1)
+      .filter((l) => l.trim() && !l.startsWith("- Test:") && !l.startsWith("- Result:") && !l.startsWith("- Excerpt:"));
+    claims.push({
+      id,
+      claim: claimLines.join(" ").trim(),
+      command: testLine.replace(/^- Test:\s*`?| `?$/g, "").replace(/`/g, "").trim(),
+      result: resultLine.replace(/^- Result:\s*/i, "").trim() || "pass",
+      excerpt: excerptLine.replace(/^- Excerpt:\s*/i, "").replace(/^`|`$/g, "").trim(),
+    });
+  }
+  return claims;
+}
+
+export async function searchKnowledge({ query = "", limit = 12 } = {}) {
+  const terms = tokenizeQuery(query);
+  const community = await readCommunityGuide();
+  const claims = parseVerifiedClaims(community);
+  const index = lastRefresh || (await loadCachedSources());
+  const matches = [];
+
+  for (const claim of claims) {
+    const hay = `${claim.id} ${claim.command} ${claim.claim} ${claim.excerpt}`.toLowerCase();
+    let score = terms.length ? 0 : 10;
+    for (const term of terms) {
+      if (claim.id.toLowerCase().includes(term)) score += 10;
+      if (claim.command.toLowerCase().includes(term)) score += 8;
+      if (hay.includes(term)) score += 4;
+    }
+    if (!terms.length || score > 0) {
+      matches.push({
+        kind: "verified-claim",
+        id: claim.id,
+        title: claim.command || claim.id,
+        url: "/netlify-ai.md",
+        snippet: claim.claim,
+        command: claim.command,
+        excerpt: claim.excerpt,
+        score: score + 5,
+      });
+    }
+  }
+
+  for (const source of SOURCE_CATALOG) {
+    const file = join(cacheDir, `${source.id}.md`);
+    if (!existsSync(file)) continue;
+    try {
+      const text = (await readFile(file, "utf8")).trim();
+      if (!text) continue;
+      const score = terms.length ? scoreSource(source, text, terms) : 5;
+      if (!terms.length || score > 0) {
+        matches.push({
+          kind: "official-source",
+          id: source.id,
+          title: source.title,
+          url: source.url,
+          snippet: extractSnippet(text, terms),
+          chars: text.length,
+          score,
+        });
+      }
+    } catch {
+      /* skip unreadable cache file */
+    }
+  }
+
+  matches.sort((a, b) => b.score - a.score);
+  return {
+    query: String(query || "").trim(),
+    refreshedAt: index.at || null,
+    okCount: index.okCount || 0,
+    totalClaims: claims.length,
+    totalSources: SOURCE_CATALOG.length,
+    claims,
+    sources: (index.sources || SOURCE_CATALOG).map((s) => ({
+      id: s.id,
+      title: s.title,
+      url: s.url,
+      ok: s.ok ?? existsSync(join(cacheDir, `${s.id}.md`)),
+      status: s.status ?? null,
+      chars: s.chars ?? null,
+    })),
+    matches: matches.slice(0, Math.max(1, Math.min(30, Number(limit) || 12))),
+  };
+}
+
+export async function buildPromptKnowledge({ maxChars = 48_000, query = "" } = {}) {
   const chunks = [];
   const community = await readCommunityGuide();
   if (community.trim()) {
     chunks.push(`# Community-maintained guide (verified claims only)\n\n${community.trim()}`);
   }
   const index = lastRefresh || (await loadCachedSources());
-  for (const source of SOURCE_CATALOG) {
+  const terms = tokenizeQuery(query);
+  const loaded = [];
+  for (let i = 0; i < SOURCE_CATALOG.length; i += 1) {
+    const source = SOURCE_CATALOG[i];
     const file = join(cacheDir, `${source.id}.md`);
     if (!existsSync(file)) continue;
     try {
       const text = (await readFile(file, "utf8")).trim();
-      if (text) chunks.push(text);
+      if (!text) continue;
+      // Pin netlify-ai near the top; rank remaining docs by query relevance when a question is present.
+      const boost = source.id === "netlify-ai" ? 1000 : 0;
+      const score = boost + scoreSource(source, text, terms);
+      loaded.push({ source, text, score, order: i });
     } catch {
       // skip unreadable cache files
     }
+  }
+  if (terms.length) {
+    loaded.sort((a, b) => (b.score - a.score) || (a.order - b.order));
+  }
+  const rankedIds = [];
+  for (const item of loaded) {
+    chunks.push(item.text);
+    rankedIds.push(item.source.id);
   }
   let combined = chunks.join("\n\n---\n\n");
   if (combined.length > maxChars) {
@@ -156,6 +326,7 @@ export async function buildPromptKnowledge({ maxChars = 48_000 } = {}) {
     text: combined,
     refreshedAt: index.at || null,
     sourceCount: index.okCount || 0,
+    rankedSources: rankedIds.slice(0, 6),
   };
 }
 
