@@ -10,13 +10,16 @@ import {
   autoFixNetlifyToml,
   buildImageCdnUrl,
   buildNetlifyCacheHeaders,
+  buildOptimalTomlFromPackageJson,
   convertHeadersToToml,
   convertRedirectsToToml,
   convertTomlHeadersToFile,
   convertTomlRedirectsToFile,
   diagnoseNetlifyError,
+  explainCronSchedule,
   extractSplitFiles,
   formatAuditMarkdown,
+  generateDnsBlueprint,
   generateNetlifyToml,
   generateScaffold,
   inspectHeaders,
@@ -150,6 +153,7 @@ if (wbRoot) {
     autofix: document.getElementById("toml-autofix"),
     splitBtn: document.getElementById("toml-split"),
     splitDrawer: document.getElementById("toml-split-drawer"),
+    frameworkNote: document.getElementById("toml-framework-note"),
     ctxPills: document.getElementById("toml-context-pills"),
     ctxBody: document.getElementById("toml-context-body"),
     fileInput: document.getElementById("toml-file-input"),
@@ -194,7 +198,9 @@ if (wbRoot) {
       tomlEls.summaryMeta.textContent = `publish: ${s.publish || "(missing)"} · ${s.redirectCount} redirect${s.redirectCount === 1 ? "" : "s"} · ${s.headerCount} header block${s.headerCount === 1 ? "" : "s"}`;
     }
     if (tomlEls.autofix) {
-      const fixable = report.issues.some((i) => ["MISSING_PUBLISH", "SHADOWED_REDIRECT", "NO_HEADERS"].includes(i.code));
+      const fixable = report.issues.some((i) =>
+        ["MISSING_PUBLISH", "SHADOWED_REDIRECT", "NO_HEADERS", "EOL_NODE_VERSION", "INVALID_BUNDLER"].includes(i.code),
+      );
       tomlEls.autofix.hidden = !fixable;
     }
     renderContextCascade(raw);
@@ -272,10 +278,31 @@ if (wbRoot) {
     .filter(Boolean)
     .forEach((el) => el.addEventListener("input", generateTomlFromForm));
 
-  tomlEls.output?.addEventListener("input", () => renderTomlLint(tomlEls.output.value));
-  bindFileDrop(tomlEls.output, (content) => {
+  function handleImportedTomlOrPackageJson(content, filename = "") {
+    if (!tomlEls.output) return;
+    const trimmed = String(content || "").trim();
+    const looksJson = filename.toLowerCase().endsWith(".json") || (trimmed.startsWith("{") && trimmed.endsWith("}"));
+    if (looksJson) {
+      const detected = buildOptimalTomlFromPackageJson(trimmed);
+      if (detected.ok) {
+        tomlEls.output.value = detected.toml;
+        renderTomlLint(detected.toml);
+        if (tomlEls.frameworkNote) {
+          tomlEls.frameworkNote.hidden = false;
+          tomlEls.frameworkNote.innerHTML = `<span class="trace-badge is-ok">DETECTED: ${escapeHtml(detected.framework.label)}</span><span>${escapeHtml(detected.recommendations[0] || "Generated framework-safe netlify.toml.")}</span>`;
+        }
+        window.CoveToast?.(`Detected ${detected.framework.label} from ${filename || "package.json"} — generated optimal netlify.toml.`);
+        return;
+      }
+    }
+    if (tomlEls.frameworkNote) tomlEls.frameworkNote.hidden = true;
     tomlEls.output.value = content;
     renderTomlLint(content);
+  }
+
+  tomlEls.output?.addEventListener("input", () => renderTomlLint(tomlEls.output.value));
+  bindFileDrop(tomlEls.output, (content, name) => {
+    handleImportedTomlOrPackageJson(content, name);
   });
 
   tomlEls.ctxPills?.addEventListener("click", (e) => {
@@ -326,11 +353,9 @@ if (wbRoot) {
     const file = e.target.files?.[0];
     if (!file || !tomlEls.output) return;
     const content = await file.text();
-    tomlEls.output.value = content;
-    renderTomlLint(content);
+    handleImportedTomlOrPackageJson(content, file.name);
     e.target.value = "";
-    window.CoveToast?.(`Loaded ${file.name} into netlify.toml Studio.`);
-    window.CoveMascot?.say?.(`Audited local file ${file.name}.`);
+    window.CoveMascot?.say?.(`Processed local file ${file.name}.`);
   });
 
   tomlEls.copyMd?.addEventListener("click", async () => {
@@ -577,8 +602,10 @@ if (wbRoot) {
   const hdrEls = {
     modeInspect: document.getElementById("hdr-mode-inspect"),
     modeCache: document.getElementById("hdr-mode-cache"),
+    modeDns: document.getElementById("hdr-mode-dns"),
     inspectView: document.getElementById("hdr-inspect-view"),
     cacheView: document.getElementById("hdr-cache-view"),
+    dnsView: document.getElementById("hdr-dns-view"),
     liveUrl: document.getElementById("hdr-live-url"),
     probeBtn: document.getElementById("hdr-probe-btn"),
     checkDiscovery: document.getElementById("hdr-check-discovery"),
@@ -592,16 +619,20 @@ if (wbRoot) {
   };
 
   function setHeadersSubMode(mode) {
-    const isCache = mode === "cache";
-    if (hdrEls.inspectView) hdrEls.inspectView.hidden = isCache;
-    if (hdrEls.cacheView) hdrEls.cacheView.hidden = !isCache;
-    hdrEls.modeInspect?.classList.toggle("is-active", !isCache);
-    hdrEls.modeInspect?.setAttribute("aria-selected", String(!isCache));
-    hdrEls.modeCache?.classList.toggle("is-active", isCache);
-    hdrEls.modeCache?.setAttribute("aria-selected", String(isCache));
+    const m = ["inspect", "cache", "dns"].includes(mode) ? mode : "inspect";
+    if (hdrEls.inspectView) hdrEls.inspectView.hidden = m !== "inspect";
+    if (hdrEls.cacheView) hdrEls.cacheView.hidden = m !== "cache";
+    if (hdrEls.dnsView) hdrEls.dnsView.hidden = m !== "dns";
+    hdrEls.modeInspect?.classList.toggle("is-active", m === "inspect");
+    hdrEls.modeInspect?.setAttribute("aria-selected", String(m === "inspect"));
+    hdrEls.modeCache?.classList.toggle("is-active", m === "cache");
+    hdrEls.modeCache?.setAttribute("aria-selected", String(m === "cache"));
+    hdrEls.modeDns?.classList.toggle("is-active", m === "dns");
+    hdrEls.modeDns?.setAttribute("aria-selected", String(m === "dns"));
   }
   hdrEls.modeInspect?.addEventListener("click", () => setHeadersSubMode("inspect"));
   hdrEls.modeCache?.addEventListener("click", () => setHeadersSubMode("cache"));
+  hdrEls.modeDns?.addEventListener("click", () => setHeadersSubMode("dns"));
 
   function syncHdrConvertLabel() {
     if (!hdrEls.convert || !hdrEls.rules) return;
@@ -867,6 +898,118 @@ if (wbRoot) {
     window.CoveToast?.("Copied @netlify/functions purgeCache() code.");
   });
 
+  /* Sub-view 3C: Custom Domain DNS & Let's Encrypt CAA Inspector */
+  const dnsEls = {
+    domain: document.getElementById("dns-domain"),
+    slug: document.getElementById("dns-slug"),
+    useNs: document.getElementById("dns-use-ns"),
+    checkBtn: document.getElementById("dns-check-btn"),
+    samples: document.getElementById("dns-samples"),
+    copyDig: document.getElementById("dns-copy-dig"),
+    ask: document.getElementById("dns-ask-cove"),
+    result: document.getElementById("dns-result"),
+  };
+  let lastDnsBlueprint = null;
+
+  function renderDnsView(liveReport = null) {
+    if (!dnsEls.result) return;
+    const blueprint = liveReport?.blueprint || generateDnsBlueprint({
+      domain: dnsEls.domain?.value || "example.com",
+      siteSlug: dnsEls.slug?.value || "my-site",
+      useNetlifyDns: Boolean(dnsEls.useNs?.checked),
+    });
+    lastDnsBlueprint = blueprint;
+
+    const rowsHtml = blueprint.records
+      .map((r) => `<tr><td><span class="trace-badge is-ok">${escapeHtml(r.type)}</span></td><td><code>${escapeHtml(r.host)}</code></td><td><code>${escapeHtml(r.value)}</code></td></tr>`)
+      .join("");
+
+    let liveHtml = "";
+    if (liveReport) {
+      const checksHtml = (liveReport.checks || [])
+        .map((c) => `<div class="lint-item is-${c.ok ? "ok" : c.level}"><span class="lint-badge">${c.ok ? "PASS" : c.level.toUpperCase()}</span><span>${formatInlineCode(c.msg)}</span></div>`)
+        .join("");
+      const recSummary = [
+        `A: ${(liveReport.records?.a || []).join(", ") || "(none)"}`,
+        `AAAA: ${(liveReport.records?.aaaa || []).join(", ") || "(none)"}`,
+        `CNAME: ${(liveReport.records?.cname || []).join(", ") || "(none)"}`,
+        `NS: ${(liveReport.records?.ns || []).slice(0, 4).join(", ") || "(none)"}`,
+      ].join("\n");
+      liveHtml = `
+        <div class="sim-summary is-hit">
+          <div class="hdr-grade-row">
+            <div>
+              <p class="eyebrow">LIVE DNS AUDIT · ${liveReport.isNetlifyDomain ? "NETLIFY ROUTED" : "EXTERNAL / NOT LINKED"} · SSL CAA ${liveReport.allowsLetsEncrypt ? "OK" : "BLOCKED"}</p>
+              <h3>${escapeHtml(liveReport.domain)}</h3>
+            </div>
+            <span class="wb-score-pill ${liveReport.ok && liveReport.isNetlifyDomain ? "is-ok" : "is-warn"}">${liveReport.isNetlifyDomain ? "Netlify Ready" : "Needs DNS"}</span>
+          </div>
+          <pre class="hdr-preview"><code>${escapeHtml(recSummary)}</code></pre>
+        </div>
+        <div class="wb-lint-box">${checksHtml}</div>`;
+    }
+
+    dnsEls.result.innerHTML = `
+      ${liveHtml}
+      <div class="trace-block">
+        <p class="eyebrow">RECOMMENDED ${blueprint.mode === "netlify-dns" ? "NETLIFY DNS (NS1)" : "EXTERNAL DNS"} RECORDS FOR ${escapeHtml(blueprint.domain.toUpperCase())}</p>
+        <div class="batch-table-wrap">
+          <table class="batch-table">
+            <thead><tr><th>Type</th><th>Host</th><th>Value</th></tr></thead>
+            <tbody>${rowsHtml}</tbody>
+          </table>
+        </div>
+      </div>
+      <div class="trace-block">
+        <p class="eyebrow">DIG VERIFICATION COMMANDS</p>
+        <pre class="hdr-preview"><code>${escapeHtml(blueprint.digCommands.join("\n"))}</code></pre>
+      </div>`;
+  }
+
+  async function runLiveDnsAudit(customDomain) {
+    if (!dnsEls.result) return;
+    const domain = String(customDomain ?? dnsEls.domain?.value ?? "").trim();
+    if (!domain) return;
+    if (dnsEls.domain) dnsEls.domain.value = domain;
+    if (dnsEls.checkBtn) dnsEls.checkBtn.disabled = true;
+    dnsEls.result.innerHTML = `<div class="sim-summary"><p class="eyebrow">QUERYING PUBLIC DNS &amp; CAA RECORDS…</p><h3><code>${escapeHtml(domain)}</code></h3></div>`;
+    try {
+      const sessionId = localStorage.getItem("cove-session") || "anon";
+      const res = await fetch("/api/tools/check-dns", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-cove-session": sessionId },
+        body: JSON.stringify({ domain, siteSlug: dnsEls.slug?.value || "" }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || `DNS check failed (${res.status})`);
+      renderDnsView(data);
+      window.CoveToast?.(`Live DNS checked for ${data.domain}.`);
+    } catch (err) {
+      dnsEls.result.innerHTML = `<div class="lint-item is-error"><span class="lint-badge">ERROR</span><span>${escapeHtml(err.message)}</span></div>`;
+    } finally {
+      if (dnsEls.checkBtn) dnsEls.checkBtn.disabled = false;
+    }
+  }
+
+  dnsEls.domain?.addEventListener("input", () => renderDnsView());
+  dnsEls.slug?.addEventListener("input", () => renderDnsView());
+  dnsEls.useNs?.addEventListener("change", () => renderDnsView());
+  dnsEls.checkBtn?.addEventListener("click", () => runLiveDnsAudit());
+  dnsEls.samples?.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-dns-domain]");
+    if (!btn) return;
+    runLiveDnsAudit(btn.dataset.dnsDomain);
+  });
+  dnsEls.copyDig?.addEventListener("click", async () => {
+    if (!lastDnsBlueprint) return;
+    await navigator.clipboard.writeText(lastDnsBlueprint.digCommands.join("\n")).catch(() => {});
+    window.CoveToast?.("Copied dig DNS verification commands.");
+  });
+  dnsEls.ask?.addEventListener("click", () => {
+    const dom = dnsEls.domain?.value || "example.com";
+    window.CoveAsk?.(`Walk me through pointing custom domain \`${dom}\` to Netlify with clean HTTPS / Let's Encrypt CAA records and zero downtime.`);
+  });
+
   /* =========================================================
      Tool 4: 100% Client-Side .env & Secrets Scanner Auditor
      ========================================================= */
@@ -1062,6 +1205,7 @@ API_TOKEN=local_dev_token_value
     route: document.getElementById("scaf-route"),
     langs: document.getElementById("scaf-langs"),
     meta: document.getElementById("scaf-meta"),
+    cronBox: document.getElementById("scaf-cron-box"),
     filename: document.getElementById("scaf-filename"),
     code: document.getElementById("scaf-code"),
     install: document.getElementById("scaf-install"),
@@ -1093,6 +1237,24 @@ API_TOKEN=local_dev_token_value
       scafEls.meta.innerHTML = `
         <span class="wb-score-pill is-ok">${escapeHtml(built.category)}</span>
         <span class="wb-score-meta">${escapeHtml(built.desc)} <a href="${escapeHtml(built.docsUrl)}" target="_blank" rel="noopener noreferrer">Docs ↗</a></span>`;
+    }
+    if (scafEls.cronBox) {
+      if (activeScaffoldId === "scheduled-fn") {
+        const cron = explainCronSchedule(scafEls.route?.value || "0 */6 * * *");
+        scafEls.cronBox.hidden = false;
+        if (!cron.ok) {
+          scafEls.cronBox.innerHTML = `<div class="lint-item is-error"><span class="lint-badge">CRON</span><span>${escapeHtml(cron.error)}</span></div>`;
+        } else {
+          const runsHtml = cron.nextRuns.map((ts) => `<div class="ctx-row"><code>UTC</code><span class="ctx-val">${escapeHtml(ts)}</span><span class="ctx-src">next</span></div>`).join("");
+          const warnHtml = cron.warnings.map((w) => `<div class="ctx-warn">${escapeHtml(w)}</div>`).join("");
+          scafEls.cronBox.innerHTML = `
+            <div class="wb-context-head"><span class="wb-label">UTC Cron Schedule Preview</span><span class="wb-score-pill is-ok">${escapeHtml(cron.description)}</span></div>
+            <div class="ctx-rows">${runsHtml}</div>
+            ${warnHtml}`;
+        }
+      } else {
+        scafEls.cronBox.hidden = true;
+      }
     }
     if (scafEls.install) {
       if (built.install) {
@@ -1407,6 +1569,7 @@ API_TOKEN=local_dev_token_value
   runHeaderInspection();
   renderCachePresets();
   renderCacheBuilder();
+  renderDnsView();
   runEnvAudit();
   runErrorDoctor();
   renderScaffoldButtons();

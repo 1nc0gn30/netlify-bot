@@ -10,17 +10,20 @@ import { handleNetlifyAccount, accountContextText, ensureAccountLoaded } from ".
 import { detectLocalClis } from "./local-clis.js";
 import { detectNetlifyRuntime } from "./ai-gateway.js";
 import { probeLiveUrl } from "./url-probe.js";
+import { inspectNetlifyDns } from "./dns-probe.js";
 import {
   CACHE_PRESETS,
   SCAFFOLD_TEMPLATES,
   auditEnvFile,
   autoFixNetlifyToml,
   buildNetlifyCacheHeaders,
+  buildOptimalTomlFromPackageJson,
   convertHeadersToToml,
   convertRedirectsToToml,
   convertTomlHeadersToFile,
   convertTomlRedirectsToFile,
   diagnoseNetlifyError,
+  explainCronSchedule,
   extractSplitFiles,
   generateScaffold,
   inspectHeaders,
@@ -562,6 +565,26 @@ export async function handleRequest(req) {
       const payload = await readToolBody(req, 4000);
       const targetUrl = typeof payload.url === "string" ? payload.url : "";
       const report = await probeLiveUrl(targetUrl, { checkDiscovery: Boolean(payload.checkDiscovery) });
+      return json(report);
+    }
+    if (pathname === "/api/tools/detect-framework" && req.method === "POST") {
+      const payload = await readToolBody(req, 40_000);
+      const input = payload.packageJson ?? payload.pkg ?? "";
+      return json(buildOptimalTomlFromPackageJson(input));
+    }
+    if (pathname === "/api/tools/explain-cron" && req.method === "POST") {
+      const payload = await readToolBody(req, 4000);
+      const expr = typeof payload.expression === "string" ? payload.expression : "";
+      const count = Math.min(10, Math.max(1, Number(payload.count) || 5));
+      return json(explainCronSchedule(expr, { count }));
+    }
+    if (pathname === "/api/tools/check-dns" && req.method === "POST") {
+      const sessionId = getSessionId(req);
+      assertAnalyzeLimit(sessionId);
+      const payload = await readToolBody(req, 4000);
+      const domain = typeof payload.domain === "string" ? payload.domain : "";
+      const siteSlug = typeof payload.siteSlug === "string" ? payload.siteSlug : "";
+      const report = await inspectNetlifyDns(domain, { siteSlug });
       return json(report);
     }
     if (pathname === "/api/conversations/analyze" && req.method === "POST") {

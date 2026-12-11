@@ -149,8 +149,9 @@ export async function writeCommunityGuide(markdown) {
 
 const STOPWORDS = new Set([
   "the", "and", "for", "with", "that", "this", "from", "what", "when", "where",
-  "how", "does", "into", "your", "about", "have", "will", "should", "would",
+  "how", "do", "does", "did", "into", "your", "about", "have", "will", "should", "would",
   "could", "can", "are", "was", "were", "not", "but", "use", "using", "netlify",
+  "is", "it", "to", "in", "on", "of", "be", "or", "as", "at", "by", "an", "my", "we",
 ]);
 
 function tokenizeQuery(query) {

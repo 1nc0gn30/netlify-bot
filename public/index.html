@@ -533,9 +533,9 @@
               <div class="wb-code-head">
                 <span class="wb-code-title">netlify.toml</span>
                 <div class="wb-code-actions">
-                  <label class="btn-mini btn-mini-file" title="Load or drop a local netlify.toml file">
+                  <label class="btn-mini btn-mini-file" title="Load or drop a local netlify.toml or package.json file">
                     Import
-                    <input type="file" id="toml-file-input" accept=".toml,text/plain" hidden />
+                    <input type="file" id="toml-file-input" accept=".toml,.json,text/plain" hidden />
                   </label>
                   <button type="button" class="btn-mini btn-mini-fix" id="toml-autofix" hidden>Auto-Fix</button>
                   <button type="button" class="btn-mini" id="toml-split" title="Extract standalone _redirects and _headers files">Split</button>
@@ -545,7 +545,8 @@
                   <button type="button" class="btn-mini btn-mini-accent" id="toml-ask-cove">Ask Cove</button>
                 </div>
               </div>
-              <textarea class="wb-code-editor" id="toml-output" spellcheck="false" aria-label="Generated or pasted netlify.toml configuration" placeholder="Paste or drop a local netlify.toml file here…"></textarea>
+              <textarea class="wb-code-editor" id="toml-output" spellcheck="false" aria-label="Generated or pasted netlify.toml configuration" placeholder="Paste or drop a local netlify.toml or package.json file here…"></textarea>
+              <div class="wb-framework-note" id="toml-framework-note" hidden></div>
               <div class="wb-split-drawer" id="toml-split-drawer" hidden></div>
             </div>
           </div>
@@ -643,9 +644,10 @@
 
         <!-- Panel 3: Headers, Live Edge Probe & 2026 Cache-Tag Builder -->
         <div class="wb-panel" id="wb-panel-headers" role="tabpanel" hidden>
-          <div class="wb-submode-bar" role="tablist" aria-label="Headers and Cache views">
+          <div class="wb-submode-bar" role="tablist" aria-label="Headers, Cache, and DNS views">
             <button type="button" class="chip-btn is-active" role="tab" id="hdr-mode-inspect" aria-selected="true">Inspector &amp; Live Probe</button>
             <button type="button" class="chip-btn" role="tab" id="hdr-mode-cache" aria-selected="false">2026 Edge Cache &amp; Purge Builder</button>
+            <button type="button" class="chip-btn" role="tab" id="hdr-mode-dns" aria-selected="false">Custom Domain DNS &amp; SSL</button>
           </div>
 
           <div class="wb-grid" id="hdr-inspect-view">
@@ -774,6 +776,52 @@
               <div class="wb-sim-result" id="cache-result" aria-live="polite"></div>
             </div>
           </div>
+
+          <div class="wb-grid" id="hdr-dns-view" hidden>
+            <div class="wb-controls">
+              <div class="wb-probe-card">
+                <label class="wb-field">
+                  <span>Inspect live public DNS &amp; Let's Encrypt CAA records for any custom domain</span>
+                  <div class="wb-inline-input">
+                    <input type="text" id="dns-domain" value="cove-netlify-bot.netlify.app" placeholder="example.com or www.example.com" />
+                    <button type="button" class="btn btn-primary btn-sm" id="dns-check-btn">Check Live DNS</button>
+                  </div>
+                </label>
+              </div>
+
+              <div class="wb-fields">
+                <label class="wb-field">
+                  <span>Netlify site slug (for CNAME target)</span>
+                  <input type="text" id="dns-slug" value="cove-netlify-bot" placeholder="my-site" />
+                </label>
+                <div class="wb-field">
+                  <span>Quick domain examples</span>
+                  <div class="wb-presets" id="dns-samples">
+                    <button type="button" class="chip-btn" data-dns-domain="cove-netlify-bot.netlify.app">cove-netlify-bot.netlify.app</button>
+                    <button type="button" class="chip-btn" data-dns-domain="netlify.com">netlify.com</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="wb-toggles">
+                <label class="wb-toggle">
+                  <input type="checkbox" id="dns-use-ns" />
+                  <span>Generate <strong>Netlify DNS (NS1)</strong> blueprint instead of External DNS (<code>A 75.2.60.5</code> + <code>CNAME</code>)</span>
+                </label>
+              </div>
+            </div>
+
+            <div class="wb-output">
+              <div class="wb-code-head">
+                <span class="wb-code-title">DNS Blueprint &amp; Live SSL/CAA Audit</span>
+                <div class="wb-code-actions">
+                  <button type="button" class="btn-mini" id="dns-copy-dig">Copy dig checks</button>
+                  <button type="button" class="btn-mini btn-mini-accent" id="dns-ask-cove">Ask Cove</button>
+                </div>
+              </div>
+              <div class="wb-sim-result" id="dns-result" aria-live="polite"></div>
+            </div>
+          </div>
         </div>
 
         <!-- Panel 4: .env & Secrets Scanner Auditor (100% Client-Side) -->
@@ -900,6 +948,7 @@
               </div>
 
               <div class="wb-score-bar" id="scaf-meta"></div>
+              <div class="wb-context-card" id="scaf-cron-box" hidden aria-live="polite"></div>
             </div>
 
             <div class="wb-output">
@@ -992,8 +1041,8 @@
           </article>
           <article class="arch-card">
             <p class="eyebrow">03 · UNIFIED INTEGRATION</p>
-            <h3>Browser, HTTP API, CLI auditor &amp; 11-tool MCP Server</h3>
-            <p>One zero-dependency engine (<code>public/tools-engine.js</code>) drives the 7-tool Workbench (including Deploy Context Cascade, Edge Cache Builder &amp; local <code>.env</code> Secrets Auditor), stateless <code>/api/tools/*</code> routes, <code>scripts/cove-audit.mjs</code>, and Cove's stdio MCP server (11 tools + 2 resources).</p>
+            <h3>Browser, HTTP API, CLI auditor &amp; 14-tool MCP Server</h3>
+            <p>One zero-dependency engine (<code>public/tools-engine.js</code>) drives the 7-tool Workbench (Context Cascade, <code>package.json</code> Auto-Generator, Edge Cache &amp; DNS/CAA Inspector, local <code>.env</code> Auditor, UTC Cron Visualizer), stateless <code>/api/tools/*</code> routes, <code>scripts/cove-audit.mjs</code>, and Cove's stdio MCP server (14 tools + 2 resources).</p>
           </article>
         </div>
 
@@ -1056,6 +1105,9 @@
                   <tr><td><code>POST /api/tools/diagnose</code></td><td>Public</td><td>Deterministically diagnose 18+ Netlify build/deploy/function/Blobs/DNS error signatures.</td></tr>
                   <tr><td><code>GET/POST /api/tools/scaffold</code></td><td>Public</td><td>Generate 2026 JS/TS starter files for Functions, Edge, Server, Blobs, DB, AI Gateway &amp; Forms.</td></tr>
                   <tr><td><code>POST /api/tools/check-url</code></td><td>Public</td><td>SSRF-hardened read-only HTTPS probe returning live headers, Netlify Edge CDN &amp; discovery files.</td></tr>
+                  <tr><td><code>POST /api/tools/check-dns</code></td><td>Public</td><td>Read-only public DNS &amp; Let's Encrypt CAA audit verifying Netlify Load Balancer, CNAME &amp; NS1 routing.</td></tr>
+                  <tr><td><code>POST /api/tools/detect-framework</code></td><td>Public</td><td>Detect framework from <code>package.json</code> and generate an optimal SSR-safe <code>netlify.toml</code>.</td></tr>
+                  <tr><td><code>POST /api/tools/explain-cron</code></td><td>Public</td><td>Validate a 5-field UTC Scheduled Function cron expression and return the next 5 UTC runs.</td></tr>
                   <tr><td><code>GET /api/netlify/sites/:id/deploys</code></td><td>Linked session</td><td>Read-only recent deploy history (branch, commit SHA, duration, state, errors).</td></tr>
                   <tr><td><code>GET /netlify-ai.md</code></td><td>Public</td><td>Shareable Markdown guide containing only verified CLI claims and source-backed notes.</td></tr>
                   <tr><td><code>POST /api/research</code></td><td>Localhost only</td><td>Refresh 30 official docs, run 14 read-only CLI checks, and rebuild <code>/netlify-ai.md</code>.</td></tr>

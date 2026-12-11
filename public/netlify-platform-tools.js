@@ -409,3 +409,243 @@ export function auditEnvFile(rawEnv = "", opts = {}) {
       : null,
   };
 }
+
+/* =========================================================
+   Netlify Scheduled Functions — UTC Cron Explainer & Next Runs
+   ========================================================= */
+const CRON_ALIASES = {
+  "@hourly": "0 * * * *",
+  "@daily": "0 0 * * *",
+  "@midnight": "0 0 * * *",
+  "@weekly": "0 0 * * 0",
+  "@monthly": "0 0 1 * *",
+  "@yearly": "0 0 1 1 *",
+  "@annually": "0 0 1 1 *",
+};
+
+const DOW_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const MONTH_NAMES = ["", "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+function parseCronField(field, min, max, { wrapSunday = false } = {}) {
+  const values = new Set();
+  const parts = String(field || "").split(",");
+  for (const part of parts) {
+    const trimmed = part.trim();
+    if (!trimmed) return { ok: false, error: `Empty segment in "${field}"` };
+    const [rangeRaw, stepRaw] = trimmed.split("/");
+    let step = 1;
+    if (stepRaw !== undefined) {
+      if (!/^\d+$/.test(stepRaw) || Number.parseInt(stepRaw, 10) <= 0) {
+        return { ok: false, error: `Invalid step "/${stepRaw}" in "${field}"` };
+      }
+      step = Number.parseInt(stepRaw, 10);
+    }
+    let start = min;
+    let end = max;
+    if (rangeRaw !== "*") {
+      if (rangeRaw.includes("-")) {
+        const [a, b] = rangeRaw.split("-");
+        if (!/^\d+$/.test(a) || !/^\d+$/.test(b)) {
+          return { ok: false, error: `Invalid range "${rangeRaw}"` };
+        }
+        start = Number.parseInt(a, 10);
+        end = Number.parseInt(b, 10);
+      } else if (/^\d+$/.test(rangeRaw)) {
+        start = Number.parseInt(rangeRaw, 10);
+        end = stepRaw !== undefined ? max : start;
+      } else {
+        return { ok: false, error: `Unsupported token "${rangeRaw}"` };
+      }
+    }
+    if (wrapSunday && start === 7) start = 0;
+    if (wrapSunday && end === 7) end = 7;
+    if (start < min || end > (wrapSunday ? 7 : max) || start > end) {
+      return { ok: false, error: `Out of bounds (${min}-${max}): "${trimmed}"` };
+    }
+    for (let v = start; v <= end; v += step) {
+      values.add(wrapSunday && v === 7 ? 0 : v);
+    }
+  }
+  return { ok: true, values };
+}
+
+function describeCron(minStr, hrStr, domStr, monStr, dowStr) {
+  const pad2 = (n) => String(n).padStart(2, "0");
+  if (minStr === "*" && hrStr === "*" && domStr === "*" && monStr === "*" && dowStr === "*") {
+    return "Every minute (UTC)";
+  }
+  if (minStr.startsWith("*/") && hrStr === "*" && domStr === "*" && monStr === "*" && dowStr === "*") {
+    return `Every ${minStr.slice(2)} minutes (UTC)`;
+  }
+  if (/^\d+$/.test(minStr) && hrStr === "*" && domStr === "*" && monStr === "*" && dowStr === "*") {
+    return `Every hour at minute :${pad2(minStr)} (UTC)`;
+  }
+  if (/^\d+$/.test(minStr) && hrStr.startsWith("*/") && domStr === "*" && monStr === "*" && dowStr === "*") {
+    return `Every ${hrStr.slice(2)} hours at minute :${pad2(minStr)} (UTC)`;
+  }
+  const timePart = /^\d+$/.test(minStr) && /^\d+$/.test(hrStr)
+    ? `at ${pad2(hrStr)}:${pad2(minStr)} UTC`
+    : `at minute ${minStr}, hour ${hrStr} UTC`;
+
+  if (domStr === "*" && monStr === "*" && dowStr === "*") return `Daily ${timePart}`;
+  if (domStr === "*" && monStr === "*" && /^\d$/.test(dowStr)) {
+    const dow = Number.parseInt(dowStr, 10) % 7;
+    return `Every ${DOW_NAMES[dow]} ${timePart}`;
+  }
+  if (domStr === "*" && monStr === "*" && dowStr === "1-5") return `Weekdays (Mon–Fri) ${timePart}`;
+  if (/^\d+$/.test(domStr) && monStr === "*" && dowStr === "*") return `Monthly on day ${domStr} ${timePart}`;
+  if (/^\d+$/.test(domStr) && /^\d+$/.test(monStr) && dowStr === "*") {
+    const mName = MONTH_NAMES[Number.parseInt(monStr, 10)] || `month ${monStr}`;
+    return `Yearly on ${mName} ${domStr} ${timePart}`;
+  }
+  return `Runs ${timePart} (day=${domStr}, month=${monStr}, dow=${dowStr})`;
+}
+
+/**
+ * Validate and explain a Netlify Scheduled Function UTC cron expression, and compute
+ * the next N UTC execution timestamps deterministically with zero dependencies.
+ */
+export function explainCronSchedule(expr, { now = new Date(), count = 5 } = {}) {
+  const raw = String(expr || "").trim();
+  if (!raw) {
+    return { ok: false, error: "Enter a 5-field UTC cron expression (e.g. '0 */6 * * *') or shorthand (@hourly, @daily)." };
+  }
+
+  const lower = raw.toLowerCase();
+  const normalized = CRON_ALIASES[lower] || raw;
+  const fields = normalized.split(/\s+/);
+  if (fields.length === 6) {
+    return {
+      ok: false,
+      expression: raw,
+      error: "Detected 6 fields (seconds). Netlify Scheduled Functions only support standard 5-field cron (minimum interval: 1 minute, UTC only).",
+    };
+  }
+  if (fields.length !== 5) {
+    return {
+      ok: false,
+      expression: raw,
+      error: `Expected 5 space-separated fields (minute hour day-of-month month day-of-week), got ${fields.length}.`,
+    };
+  }
+
+  const [minStr, hrStr, domStr, monStr, dowStr] = fields;
+  const mins = parseCronField(minStr, 0, 59);
+  const hrs = parseCronField(hrStr, 0, 23);
+  const doms = parseCronField(domStr, 1, 31);
+  const mons = parseCronField(monStr, 1, 12);
+  const dows = parseCronField(dowStr, 0, 6, { wrapSunday: true });
+
+  for (const [label, res] of [["minute", mins], ["hour", hrs], ["day-of-month", doms], ["month", mons], ["day-of-week", dows]]) {
+    if (!res.ok) return { ok: false, expression: raw, error: `Invalid ${label} field: ${res.error}` };
+  }
+
+  const nextRuns = [];
+  const startMs = Math.floor(new Date(now).getTime() / 60_000) * 60_000 + 60_000;
+  const cursor = new Date(startMs);
+  const domWild = domStr === "*";
+  const dowWild = dowStr === "*";
+  // Cap scan at 366 days of minutes (~527,040 iterations max, fast-jumping unmatched months/days/hours)
+  const limitDate = new Date(startMs + 366 * 24 * 60 * 60 * 1000);
+  let steps = 0;
+
+  while (nextRuns.length < Math.min(10, Math.max(1, count)) && cursor < limitDate && steps < 100_000) {
+    steps += 1;
+    const m = cursor.getUTCMonth() + 1;
+    if (!mons.values.has(m)) {
+      cursor.setUTCMonth(cursor.getUTCMonth() + 1, 1);
+      cursor.setUTCHours(0, 0, 0, 0);
+      continue;
+    }
+    const dom = cursor.getUTCDate();
+    const dow = cursor.getUTCDay();
+    const dayMatches =
+      domWild && dowWild
+        ? true
+        : domWild
+          ? dows.values.has(dow)
+          : dowWild
+            ? doms.values.has(dom)
+            : doms.values.has(dom) || dows.values.has(dow);
+    if (!dayMatches) {
+      cursor.setUTCDate(cursor.getUTCDate() + 1);
+      cursor.setUTCHours(0, 0, 0, 0);
+      continue;
+    }
+    const h = cursor.getUTCHours();
+    if (!hrs.values.has(h)) {
+      cursor.setUTCHours(h + 1, 0, 0, 0);
+      continue;
+    }
+    const min = cursor.getUTCMinutes();
+    if (!mins.values.has(min)) {
+      cursor.setUTCMinutes(min + 1, 0, 0);
+      continue;
+    }
+    nextRuns.push(cursor.toISOString());
+    cursor.setUTCMinutes(min + 1, 0, 0);
+  }
+
+  const warnings = [];
+  if (minStr === "*" && hrStr === "*") {
+    warnings.push("Runs every minute (1,440 invocations/day). Confirm credit/invocation budgets and keep execution under Netlify's 30-second Scheduled Function limit.");
+  }
+
+  return {
+    ok: true,
+    expression: raw,
+    normalized,
+    timezone: "UTC",
+    description: describeCron(minStr, hrStr, domStr, monStr, dowStr),
+    nextRuns,
+    warnings,
+    notes: [
+      "Netlify Scheduled Functions execute strictly in UTC, run only on published production deploys (not Deploy Previews), and have a 30-second execution limit.",
+    ],
+  };
+}
+
+/* =========================================================
+   Netlify Custom Domain DNS Blueprint Generator (Client + Server)
+   ========================================================= */
+export function generateDnsBlueprint({ domain = "example.com", siteSlug = "my-site", useNetlifyDns = false } = {}) {
+  const cleanDomain = String(domain || "example.com")
+    .trim()
+    .toLowerCase()
+    .replace(/^https?:\/\//, "")
+    .replace(/\/.*$/, "")
+    .replace(/\.$/, "") || "example.com";
+  const isWww = cleanDomain.startsWith("www.");
+  const apex = isWww ? cleanDomain.slice(4) : cleanDomain;
+  const cleanSlug = String(siteSlug || "my-site").trim().toLowerCase().replace(/\.netlify\.app$/i, "") || "my-site";
+  const netlifyTarget = `${cleanSlug}.netlify.app`;
+
+  const records = useNetlifyDns
+    ? [
+        { type: "NS", host: apex, value: "dns1.p01.nsone.net (copy exact 4 nameservers from Netlify Domain UI)" },
+        { type: "NS", host: apex, value: "dns2.p01.nsone.net" },
+        { type: "NETLIFY", host: apex, value: `${netlifyTarget} (auto-managed by Netlify DNS)` },
+        { type: "NETLIFY", host: `www.${apex}`, value: `${netlifyTarget} (auto-managed by Netlify DNS)` },
+      ]
+    : [
+        { type: "A", host: "@ (apex)", value: "75.2.60.5 (Netlify Global Load Balancer)" },
+        { type: "CNAME", host: "www", value: netlifyTarget },
+        { type: "CAA", host: "@ (optional)", value: '0 issue "letsencrypt.org" (required only if you already set CAA records)' },
+      ];
+
+  const digCommands = [
+    `dig +short A ${apex}`,
+    `dig +short CNAME www.${apex}`,
+    `dig +short CAA ${apex}`,
+    `dig +short NS ${apex}`,
+  ];
+
+  return {
+    domain: apex,
+    wwwDomain: `www.${apex}`,
+    netlifyTarget,
+    mode: useNetlifyDns ? "netlify-dns" : "external-dns",
+    records,
+    digCommands,
+  };
+}

@@ -183,6 +183,33 @@ curl -s -X POST http://localhost:8971/api/tools/check-url \
   -d '{"url":"https://cove-netlify-bot.netlify.app/","checkDiscovery":true}'
 ```
 
+### `POST /api/tools/check-dns`
+Runs a read-only public DNS (`A`, `AAAA`, `CNAME`, `NS`, `CAA`) and Let's Encrypt SSL readiness check for any validated public domain.
+
+```bash
+curl -s -X POST http://localhost:8971/api/tools/check-dns \
+  -H 'content-type: application/json' \
+  -d '{"domain":"cove-netlify-bot.netlify.app"}'
+```
+
+### `POST /api/tools/detect-framework`
+Detects a project's framework from raw or parsed `package.json` and generates an optimal, SSR-safe `netlify.toml`.
+
+```bash
+curl -s -X POST http://localhost:8971/api/tools/detect-framework \
+  -H 'content-type: application/json' \
+  -d '{"packageJson":"{\"dependencies\":{\"next\":\"15.0.0\"},\"scripts\":{\"build\":\"next build\"}}"}'
+```
+
+### `POST /api/tools/explain-cron`
+Validates a Netlify Scheduled Function 5-field UTC cron expression (or `@hourly`/`@daily`/`@weekly`) and returns a plain-English description + the next 5 UTC run timestamps.
+
+```bash
+curl -s -X POST http://localhost:8971/api/tools/explain-cron \
+  -H 'content-type: application/json' \
+  -d '{"expression":"0 */6 * * *","count":5}'
+```
+
 ---
 
 ## Read-Only Netlify Account Linking (`/api/netlify/*`)

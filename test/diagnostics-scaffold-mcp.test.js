@@ -9,19 +9,25 @@ import {
   DIAGNOSTIC_CATALOG,
   SCAFFOLD_TEMPLATES,
   auditEnvFile,
+  autoFixNetlifyToml,
   buildNetlifyCacheHeaders,
+  buildOptimalTomlFromPackageJson,
   convertHeadersToToml,
   convertTomlHeadersToFile,
   detectFrameworkFromPackageJson,
   diagnoseNetlifyError,
+  explainCronSchedule,
   extractSplitFiles,
   formatAuditMarkdown,
+  generateDnsBlueprint,
   generateScaffold,
   resolveContextConfig,
   simulateRedirectsBatch,
 } from "../public/tools-engine.js";
 import { handleRequest } from "../netlify/server/lib/app.js";
 import { probeLiveUrl } from "../netlify/server/lib/url-probe.js";
+import { inspectNetlifyDns, validatePublicDomain } from "../netlify/server/lib/dns-probe.js";
+import coveFunctionHandler from "../netlify/functions/cove.js";
 import { dispatchMcpRequest } from "../scripts/cove-mcp-server.mjs";
 
 test("Error Doctor: diagnoses all major Netlify failure categories accurately", () => {
@@ -186,16 +192,19 @@ test("Live Discovery Probe checks /robots.txt, /sitemap.xml, and /llms.txt along
   assert.equal(report.discovery.llmsTxt.ok, true);
 });
 
-test("MCP Server exposes 11 tools + 2 live knowledge resources cleanly", async () => {
+test("MCP Server exposes 14 tools + 2 live knowledge resources cleanly", async () => {
   const init = await dispatchMcpRequest({ jsonrpc: "2.0", id: 1, method: "initialize" });
   assert.ok(init.result.capabilities.tools);
   assert.ok(init.result.capabilities.resources);
 
   const tools = (await dispatchMcpRequest({ jsonrpc: "2.0", id: 2, method: "tools/list" })).result.tools;
-  assert.equal(tools.length, 11);
+  assert.equal(tools.length, 14);
   assert.ok(tools.some((t) => t.name === "cove_diagnose_error"));
   assert.ok(tools.some((t) => t.name === "cove_scaffold_code"));
   assert.ok(tools.some((t) => t.name === "cove_check_live_url"));
+  assert.ok(tools.some((t) => t.name === "cove_detect_framework"));
+  assert.ok(tools.some((t) => t.name === "cove_explain_cron"));
+  assert.ok(tools.some((t) => t.name === "cove_check_dns"));
 
   const resources = (await dispatchMcpRequest({ jsonrpc: "2.0", id: 3, method: "resources/list" })).result.resources;
   assert.equal(resources.length, 2);
@@ -417,4 +426,151 @@ test("HTTP APIs, CLI flags & MCP Server support resolve-context, cache-headers, 
   } finally {
     unlinkSync(tmpEnvPath);
   }
+});
+
+test("Framework Auto-Generator builds SSR-safe netlify.toml from package.json and Auto-Fix repairs EOL Node + bundler", () => {
+  const nextPkg = JSON.stringify({ dependencies: { next: "15.1.0", react: "19.0.0" }, scripts: { build: "next build" } });
+  const nextOut = buildOptimalTomlFromPackageJson(nextPkg);
+  assert.equal(nextOut.ok, true);
+  assert.equal(nextOut.framework.id, "nextjs");
+  assert.equal(nextOut.lint.grade, "A+");
+  assert.equal(nextOut.toml.includes('to = "/index.html"'), false, "Next.js SSR must not emit SPA catch-all rewrite");
+
+  const vitePkg = JSON.stringify({ devDependencies: { vite: "6.0.0" }, scripts: { build: "vite build" } });
+  const viteOut = buildOptimalTomlFromPackageJson(vitePkg);
+  assert.equal(viteOut.framework.id, "vite");
+  assert.match(viteOut.toml, /to = "\/index\.html"/);
+
+  assert.equal(buildOptimalTomlFromPackageJson("{bad json").ok, false);
+
+  const legacyBroken = `[build]
+  command = "npm run build"
+[build.environment]
+  NODE_VERSION = "16"
+[functions]
+  node_bundler = "webpack"
+[[redirects]]
+  from = "/*"
+  to = "/index.html"
+  status = 200
+[[redirects]]
+  from = "/api/*"
+  to = "/.netlify/functions/:splat"
+  status = 200
+`;
+  const repaired = autoFixNetlifyToml(legacyBroken);
+  assert.equal(repaired.lint.grade, "A+");
+  assert.equal(repaired.lint.score, 100);
+  assert.match(repaired.fixed, /NODE_VERSION = "22"/);
+  assert.match(repaired.fixed, /node_bundler = "esbuild"/);
+});
+
+test("UTC Cron Explainer validates schedules, handles aliases, rejects 6-field crons, and computes next 5 UTC runs", () => {
+  const fixedNow = new Date("2026-06-01T00:05:00.000Z");
+  const every6 = explainCronSchedule("0 */6 * * *", { now: fixedNow, count: 5 });
+  assert.equal(every6.ok, true);
+  assert.match(every6.description, /Every 6 hours/i);
+  assert.equal(every6.nextRuns.length, 5);
+  assert.equal(every6.nextRuns[0], "2026-06-01T06:00:00.000Z");
+  assert.equal(every6.nextRuns[1], "2026-06-01T12:00:00.000Z");
+
+  const daily = explainCronSchedule("@daily", { now: fixedNow, count: 3 });
+  assert.equal(daily.ok, true);
+  assert.equal(daily.nextRuns[0], "2026-06-02T00:00:00.000Z");
+
+  const everyMin = explainCronSchedule("* * * * *", { now: fixedNow, count: 2 });
+  assert.equal(everyMin.ok, true);
+  assert.ok(everyMin.warnings.length >= 1);
+
+  assert.equal(explainCronSchedule("*/10 * * * * *").ok, false);
+  assert.equal(explainCronSchedule("99 * * * *").ok, false);
+
+  const script = resolve(process.cwd(), "scripts/cove-audit.mjs");
+  const cliCron = JSON.parse(execFileSync(process.execPath, [script, "--cron", "0 */6 * * *", "--json"], { encoding: "utf8" }));
+  assert.equal(cliCron.ok, true);
+  assert.equal(cliCron.nextRuns.length, 5);
+});
+
+test("Custom Domain DNS & SSL/CAA Inspector validates hostnames, detects Netlify LB/NS1, and catches CAA & conflicting A traps", async () => {
+  for (const bad of ["localhost", "127.0.0.1", "printer.local", "not a domain"]) {
+    assert.throws(() => validatePublicDomain(bad));
+  }
+
+  const blueprint = generateDnsBlueprint({ domain: "www.example.com", siteSlug: "cove-site", useNetlifyDns: false });
+  assert.equal(blueprint.domain, "example.com");
+  assert.ok(blueprint.records.some((r) => r.type === "A" && r.value.includes("75.2.60.5")));
+
+  const goodDns = await inspectNetlifyDns("example.com", {
+    dnsImpl: {
+      resolve4: async () => ["75.2.60.5"],
+      resolve6: async () => [],
+      resolveCname: async (h) => (h.startsWith("www.") ? ["cove-site.netlify.app"] : []),
+      resolveNs: async () => ["dns1.p01.nsone.net"],
+      resolveCaa: async () => [{ critical: 0, issue: "letsencrypt.org" }],
+    },
+  });
+  assert.equal(goodDns.ok, true);
+  assert.equal(goodDns.isNetlifyDomain, true);
+  assert.equal(goodDns.usesNetlifyDns, true);
+  assert.equal(goodDns.allowsLetsEncrypt, true);
+
+  const blockedCaa = await inspectNetlifyDns("broken.example.com", {
+    dnsImpl: {
+      resolve4: async () => ["75.2.60.5", "198.51.100.22"],
+      resolve6: async () => [],
+      resolveCname: async () => [],
+      resolveNs: async () => ["ns1.external.example"],
+      resolveCaa: async () => [{ critical: 0, issue: "digicert.com" }],
+    },
+  });
+  assert.equal(blockedCaa.ok, false);
+  assert.equal(blockedCaa.allowsLetsEncrypt, false);
+  assert.ok(blockedCaa.checks.some((c) => c.id === "conflicting-a" && c.level === "error"));
+  assert.ok(blockedCaa.checks.some((c) => c.id === "ssl-caa" && c.level === "error"));
+});
+
+test("Netlify Function Gateway (netlify/functions/cove.js) has full route parity, Content-Length & zero hop-by-hop headers", async () => {
+  const routes = [
+    ["GET", "/api/health", null],
+    ["GET", "/api/knowledge?q=ai+gateway&limit=3", null],
+    ["GET", "/netlify-ai.md", null],
+    ["POST", "/api/tools/lint-toml", { toml: '[build]\n  publish = "public"\n' }],
+    ["POST", "/api/tools/resolve-context", { toml: '[build]\n  publish = "public"\n', context: "production" }],
+    ["POST", "/api/tools/cache-headers", { route: "/blog/*", durable: true }],
+    ["POST", "/api/tools/audit-env", { env: "VITE_TITLE=Cove\n" }],
+    ["POST", "/api/tools/detect-framework", { packageJson: '{"dependencies":{"astro":"5.0.0"}}' }],
+    ["POST", "/api/tools/explain-cron", { expression: "@hourly" }],
+    ["POST", "/api/tools/diagnose", { log: "Task timed out after 10 seconds" }],
+    ["POST", "/api/tools/scaffold", { template: "scheduled-fn", name: "cleanup", route: "0 */6 * * *", lang: "ts" }],
+  ];
+
+  for (const [method, path, body] of routes) {
+    const req = new Request(`https://cove-netlify-bot.netlify.app${path}`, {
+      method,
+      headers: body ? { "content-type": "application/json" } : {},
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    const res = await coveFunctionHandler(req);
+    assert.equal(res.status, 200, `cove.js failed on ${method} ${path}`);
+    assert.ok(Number(res.headers.get("content-length")) > 0, `missing content-length on ${path}`);
+    assert.equal(res.headers.get("keep-alive"), null, `hop-by-hop keep-alive leaked on ${path}`);
+    assert.equal(res.headers.get("transfer-encoding"), null, `hop-by-hop transfer-encoding leaked on ${path}`);
+  }
+
+  // Also test MCP tools for detect_framework and explain_cron
+  const mcpFw = await dispatchMcpRequest({
+    jsonrpc: "2.0",
+    id: 21,
+    method: "tools/call",
+    params: { name: "cove_detect_framework", arguments: { packageJson: '{"dependencies":{"next":"15.0.0"}}' } },
+  });
+  assert.equal(JSON.parse(mcpFw.result.content[0].text).framework.id, "nextjs");
+
+  const mcpCron = await dispatchMcpRequest({
+    jsonrpc: "2.0",
+    id: 22,
+    method: "tools/call",
+    params: { name: "cove_explain_cron", arguments: { expression: "@daily" } },
+  });
+  assert.equal(JSON.parse(mcpCron.result.content[0].text).ok, true);
 });

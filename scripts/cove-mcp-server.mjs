@@ -2,18 +2,21 @@
 /**
  * Cove MCP Server (zero-dependency JSON-RPC 2.0 stdio Model Context Protocol server).
  *
- * Exposes 11 deterministic Netlify tools + 2 live knowledge resources to AI coding agents
+ * Exposes 14 deterministic Netlify tools + 2 live knowledge resources to AI coding agents
  * (Antigravity AGY, Claude Code, Cursor, Hermes, OpenCode):
  *   Tools:
  *     - cove_lint_toml
  *     - cove_resolve_context
+ *     - cove_detect_framework
  *     - cove_simulate_redirects
  *     - cove_inspect_headers
  *     - cove_build_cache_headers
  *     - cove_audit_env
+ *     - cove_explain_cron
  *     - cove_diagnose_error
  *     - cove_scaffold_code
  *     - cove_check_live_url
+ *     - cove_check_dns
  *     - cove_search_knowledge
  *     - cove_audit_repo
  *   Resources:
@@ -29,11 +32,13 @@ import {
   auditEnvFile,
   autoFixNetlifyToml,
   buildNetlifyCacheHeaders,
+  buildOptimalTomlFromPackageJson,
   convertHeadersToToml,
   convertRedirectsToToml,
   convertTomlHeadersToFile,
   convertTomlRedirectsToFile,
   diagnoseNetlifyError,
+  explainCronSchedule,
   extractSplitFiles,
   formatAuditMarkdown,
   generateScaffold,
@@ -45,6 +50,7 @@ import {
 } from "../public/tools-engine.js";
 import { loadCachedSources, readCommunityGuide, searchKnowledge } from "../netlify/server/lib/knowledge.js";
 import { probeLiveUrl } from "../netlify/server/lib/url-probe.js";
+import { inspectNetlifyDns } from "../netlify/server/lib/dns-probe.js";
 import { auditRepo } from "./cove-audit.mjs";
 
 const SERVER_INFO = {
@@ -194,6 +200,41 @@ const TOOLS = [
     },
   },
   {
+    name: "cove_detect_framework",
+    description: "Detect a project's web framework from package.json and generate an optimal, framework-safe netlify.toml (avoiding SSR catch-all conflicts for Next.js, Nuxt, Remix, SvelteKit, and Astro SSR).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        packageJson: { type: "string", description: "Raw package.json JSON content" },
+      },
+      required: ["packageJson"],
+    },
+  },
+  {
+    name: "cove_explain_cron",
+    description: "Validate and explain a Netlify Scheduled Function 5-field UTC cron expression (or @hourly/@daily/@weekly shorthand) and compute the next 5 UTC execution timestamps.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        expression: { type: "string", description: "5-field UTC cron expression or alias (e.g. '0 */6 * * *' or '@daily')" },
+        count: { type: "number", description: "Number of upcoming UTC run timestamps (1-10, default 5)" },
+      },
+      required: ["expression"],
+    },
+  },
+  {
+    name: "cove_check_dns",
+    description: "Run an SSRF-safe read-only public DNS & Let's Encrypt CAA audit for a custom domain to verify Netlify Load Balancer (75.2.60.5), *.netlify.app CNAME, Netlify NS1 nameservers, and SSL CAA readiness.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        domain: { type: "string", description: "Public domain name (e.g. example.com or www.example.com)" },
+        siteSlug: { type: "string", description: "Optional Netlify site slug for recommended CNAME blueprint" },
+      },
+      required: ["domain"],
+    },
+  },
+  {
     name: "cove_search_knowledge",
     description: "Search Cove's grounded Netlify knowledge base (14 verified CLI claims and 30 cached official 2026 Netlify docs including AI Gateway, Agent Runners, Database, Server, Async Workloads, Functions, Blobs, Image CDN, Redirects, Secrets Controller, DNS/SSL).",
     inputSchema: {
@@ -313,6 +354,12 @@ export async function dispatchMcpRequest(msg) {
         data = buildNetlifyCacheHeaders(args);
       } else if (name === "cove_audit_env") {
         data = auditEnvFile(String(args.env || ""), { context: String(args.context || "production") });
+      } else if (name === "cove_detect_framework") {
+        data = buildOptimalTomlFromPackageJson(args.packageJson ?? "");
+      } else if (name === "cove_explain_cron") {
+        data = explainCronSchedule(String(args.expression || ""), { count: Number(args.count) || 5 });
+      } else if (name === "cove_check_dns") {
+        data = await inspectNetlifyDns(String(args.domain || ""), { siteSlug: String(args.siteSlug || "") });
       } else if (name === "cove_diagnose_error") {
         data = diagnoseNetlifyError(String(args.log || ""));
       } else if (name === "cove_scaffold_code") {

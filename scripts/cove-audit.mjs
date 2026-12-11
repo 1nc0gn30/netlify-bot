@@ -13,6 +13,8 @@
  *   --fix                    Apply safe deterministic fixes to netlify.toml
  *   --context <name>         Resolve netlify.toml deploy context inheritance (production, deploy-preview, etc.)
  *   --env <file>             Audit a local .env file safely (never prints raw secret values)
+ *   --cron "<expr>"          Validate & explain a Netlify Scheduled Function UTC cron expression
+ *   --check-dns <domain>     Run read-only live DNS & Let's Encrypt CAA audit for a custom domain
  *   --diagnose <file|text>   Diagnose a Netlify build/deploy/function error log
  *   --check-url <https://..> SSRF-hardened live HTTPS header, Edge CDN & discovery probe
  */
@@ -23,6 +25,7 @@ import {
   autoFixNetlifyToml,
   detectFrameworkFromPackageJson,
   diagnoseNetlifyError,
+  explainCronSchedule,
   formatAuditMarkdown,
   inspectHeaders,
   lintNetlifyToml,
@@ -30,6 +33,7 @@ import {
   simulateRedirects,
 } from "../public/tools-engine.js";
 import { probeLiveUrl } from "../netlify/server/lib/url-probe.js";
+import { inspectNetlifyDns } from "../netlify/server/lib/dns-probe.js";
 
 function parseArgs(argv) {
   const opts = {
@@ -40,6 +44,8 @@ function parseArgs(argv) {
     headersPath: "/",
     context: null,
     envFile: null,
+    cron: null,
+    checkDns: null,
     diagnose: null,
     checkUrl: null,
     help: false,
@@ -54,6 +60,8 @@ function parseArgs(argv) {
     else if (arg === "--headers-path" && argv[i + 1]) opts.headersPath = argv[++i];
     else if (arg === "--context" && argv[i + 1]) opts.context = argv[++i];
     else if (arg === "--env" && argv[i + 1]) opts.envFile = argv[++i];
+    else if (arg === "--cron" && argv[i + 1]) opts.cron = argv[++i];
+    else if (arg === "--check-dns" && argv[i + 1]) opts.checkDns = argv[++i];
     else if (arg === "--diagnose" && argv[i + 1]) opts.diagnose = argv[++i];
     else if (arg === "--check-url" && argv[i + 1]) opts.checkUrl = argv[++i];
     else if (!arg.startsWith("-")) opts.targetDir = arg;
@@ -252,11 +260,43 @@ Options:
   --fix                          Apply safe deterministic fixes to netlify.toml
   --context <name>               Resolve netlify.toml deploy context cascade (production, deploy-preview, etc.)
   --env <file>                   Audit a local .env file safely without printing secret values
+  --cron "<expr>"                Validate & explain a Netlify Scheduled Function UTC cron schedule
+  --check-dns <domain>           Run live read-only Netlify DNS & Let's Encrypt CAA check
   --diagnose <file|text>         Diagnose a Netlify build/deploy/function error
   --check-url <https://...>      SSRF-hardened live HTTPS header & Netlify Edge probe
   -h, --help                     Show this help
 `);
     process.exit(0);
+  }
+
+  if (opts.cron) {
+    const cronRes = explainCronSchedule(opts.cron);
+    if (opts.format === "json") {
+      console.log(JSON.stringify(cronRes, null, 2));
+    } else if (!cronRes.ok) {
+      console.error(`Invalid cron: ${cronRes.error}`);
+    } else {
+      console.log(`\nCove Scheduled Function Cron — ${cronRes.expression} (${cronRes.timezone})`);
+      console.log(`Schedule : ${cronRes.description}`);
+      console.log("Next 5 UTC runs:");
+      for (const ts of cronRes.nextRuns) console.log(`  - ${ts}`);
+      for (const w of cronRes.warnings) console.log(`  [WARN] ${w}`);
+      console.log();
+    }
+    process.exit(cronRes.ok ? 0 : 1);
+  }
+
+  if (opts.checkDns) {
+    const dnsRes = await inspectNetlifyDns(opts.checkDns);
+    if (opts.format === "json") {
+      console.log(JSON.stringify(dnsRes, null, 2));
+    } else {
+      console.log(`\nCove Netlify DNS & SSL/CAA Check — ${dnsRes.domain}`);
+      console.log(`Netlify routed: ${dnsRes.isNetlifyDomain ? "YES" : "NO"} · Netlify DNS (NS1): ${dnsRes.usesNetlifyDns ? "YES" : "NO"} · Let's Encrypt CAA: ${dnsRes.allowsLetsEncrypt ? "OK" : "BLOCKED"}`);
+      for (const c of dnsRes.checks) console.log(`  [${c.ok ? "PASS" : c.level.toUpperCase()}] ${c.id}: ${c.msg}`);
+      console.log();
+    }
+    process.exit(dnsRes.ok ? 0 : 1);
   }
 
   if (opts.envFile) {

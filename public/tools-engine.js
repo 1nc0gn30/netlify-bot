@@ -18,7 +18,7 @@ import {
   formatAuditMarkdown,
 } from "./netlify-diagnostics.js";
 import { SCAFFOLD_TEMPLATES, generateScaffold } from "./netlify-scaffolder.js";
-import { CACHE_PRESETS, auditEnvFile, buildNetlifyCacheHeaders } from "./netlify-platform-tools.js";
+import { CACHE_PRESETS, auditEnvFile, buildNetlifyCacheHeaders, explainCronSchedule, generateDnsBlueprint } from "./netlify-platform-tools.js";
 
 const VALID_REDIRECT_STATUSES = new Set([200, 301, 302, 303, 307, 308, 404, 410, 451]);
 const VALID_BUNDLERS = new Set(["esbuild", "zisi", "nft"]);
@@ -407,6 +407,16 @@ export function autoFixNetlifyToml(raw) {
       text = `[build]\n  publish = "dist"\n\n${text}`.trim();
     }
     changes.push('Added publish = "dist" under [build].');
+  }
+
+  if (lint.issues.some((i) => i.code === "EOL_NODE_VERSION")) {
+    text = text.replace(/^(\s*NODE_VERSION\s*=\s*)["']?[^"'\n]+["']?/m, '$1"22"');
+    changes.push('Upgraded end-of-life NODE_VERSION to "22" LTS.');
+  }
+
+  if (lint.issues.some((i) => i.code === "INVALID_BUNDLER")) {
+    text = text.replace(/^(\s*node_bundler\s*=\s*)["']?[^"'\n]+["']?/m, '$1"esbuild"');
+    changes.push('Switched invalid [functions].node_bundler to "esbuild".');
   }
 
   if (lint.issues.some((i) => i.code === "SHADOWED_REDIRECT")) {
@@ -1002,9 +1012,61 @@ export {
   buildNetlifyCacheHeaders,
   detectFrameworkFromPackageJson,
   diagnoseNetlifyError,
+  explainCronSchedule,
   formatAuditMarkdown,
+  generateDnsBlueprint,
   generateScaffold,
 };
+
+/**
+ * Detect a project's web framework from raw or parsed package.json and generate
+ * an optimal, framework-safe netlify.toml (avoiding SSR catch-all conflicts).
+ */
+export function buildOptimalTomlFromPackageJson(pkgInput) {
+  let pkg = pkgInput;
+  if (typeof pkgInput === "string") {
+    try {
+      pkg = JSON.parse(pkgInput);
+    } catch {
+      return {
+        ok: false,
+        error: "Invalid package.json — could not parse JSON.",
+        framework: detectFrameworkFromPackageJson(null),
+        toml: "",
+      };
+    }
+  }
+  const framework = detectFrameworkFromPackageJson(pkg && typeof pkg === "object" ? pkg : null);
+  const scripts = pkg?.scripts && typeof pkg.scripts === "object" ? pkg.scripts : {};
+  const buildCommand = scripts.build ? "npm run build" : (framework.defaultCommand || "");
+  const isSsrManaged = framework.isSsr && ["nextjs", "nuxt", "remix", "sveltekit", "astro"].includes(framework.id);
+
+  const toml = generateNetlifyToml({
+    publish: framework.defaultPublish || "dist",
+    command: buildCommand,
+    node: framework.id === "netlify-server" ? "24" : "22",
+    functions: framework.id === "netlify-server" || !isSsrManaged ? "netlify/functions" : "",
+    apiProxy: !isSsrManaged && framework.id !== "netlify-server",
+    spa: !isSsrManaged && framework.id !== "eleventy" && framework.id !== "static",
+    headers: true,
+    cache: true,
+    dev: true,
+    previewContext: true,
+  });
+
+  return {
+    ok: true,
+    framework,
+    toml,
+    lint: lintNetlifyToml(toml),
+    recommendations: [
+      ...(framework.notes || []),
+      isSsrManaged
+        ? `Omitted manual /* -> /index.html SPA rewrite because ${framework.label} handles SSR routing natively on Netlify.`
+        : "Included baseline security [[headers]], immutable /assets/* caching, and clean redirect order.",
+    ],
+  };
+}
 
 /**
  * Convert `_headers` lines into `netlify.toml` `[[headers]]` blocks.
@@ -1183,6 +1245,9 @@ export const CoveToolsEngine = {
   convertTomlHeadersToFile,
   buildNetlifyCacheHeaders,
   auditEnvFile,
+  explainCronSchedule,
+  generateDnsBlueprint,
+  buildOptimalTomlFromPackageJson,
   buildImageCdnUrl,
   diagnoseNetlifyError,
   detectFrameworkFromPackageJson,

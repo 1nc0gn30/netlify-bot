@@ -79,6 +79,27 @@
       "path": "/api/tools/check-url",
       "auth": "none",
       "description": "SSRF-hardened live HTTPS header, Netlify Edge CDN, and discovery (robots/sitemap/llms) probe."
+    },
+    {
+      "id": "check-dns",
+      "method": "POST",
+      "path": "/api/tools/check-dns",
+      "auth": "none",
+      "description": "Read-only public DNS & Let's Encrypt CAA audit verifying Netlify Load Balancer, CNAME, NS1 DNS, and SSL CAA readiness."
+    },
+    {
+      "id": "detect-framework",
+      "method": "POST",
+      "path": "/api/tools/detect-framework",
+      "auth": "none",
+      "description": "Detect web framework from package.json and generate an optimal SSR-safe netlify.toml."
+    },
+    {
+      "id": "explain-cron",
+      "method": "POST",
+      "path": "/api/tools/explain-cron",
+      "auth": "none",
+      "description": "Validate and explain a 5-field UTC Scheduled Function cron expression and compute the next 5 UTC runs."
     }
   ],
   "mcp": {
@@ -86,13 +107,16 @@
     "tools": [
       "cove_lint_toml",
       "cove_resolve_context",
+      "cove_detect_framework",
       "cove_simulate_redirects",
       "cove_inspect_headers",
       "cove_build_cache_headers",
       "cove_audit_env",
+      "cove_explain_cron",
       "cove_diagnose_error",
       "cove_scaffold_code",
       "cove_check_live_url",
+      "cove_check_dns",
       "cove_search_knowledge",
       "cove_audit_repo"
     ],

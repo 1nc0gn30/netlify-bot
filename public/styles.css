@@ -2036,8 +2036,22 @@ html[data-theme="dark"] .wb-score-pill.is-error,
   gap: 0.65rem;
 }
 
-.wb-split-drawer[hidden] {
+.wb-split-drawer[hidden],
+.wb-framework-note[hidden],
+.wb-context-card[hidden] {
   display: none !important;
+}
+
+.wb-framework-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.55rem 0.9rem;
+  border-top: 1px solid rgba(1, 212, 229, 0.25);
+  background: rgba(1, 212, 229, 0.08);
+  font-size: 0.76rem;
+  color: #dff8fb;
 }
 
 .split-head,

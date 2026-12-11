@@ -23,12 +23,15 @@
 - `POST /api/tools/diagnose` — Deterministically diagnose 18+ Netlify build/deploy/function/DNS/Blobs/AI Gateway error signatures
 - `GET/POST /api/tools/scaffold` — Generate copy-ready 2026 JS/TS starter code for Functions v2, Background/Scheduled Functions, Edge Functions, Netlify Server, Blobs, Database, AI Gateway, Async Workloads, and Forms
 - `POST /api/tools/check-url` — SSRF-hardened read-only HTTPS probe for live headers, Netlify Edge CDN detection, and optional `robots.txt` / `sitemap.xml` / `llms.txt` discovery checks
+- `POST /api/tools/check-dns` — Read-only public DNS & Let's Encrypt CAA audit verifying Netlify Load Balancer (`75.2.60.5`), `*.netlify.app` CNAME, Netlify NS1 DNS, and TLS CAA readiness
+- `POST /api/tools/detect-framework` — Auto-detect project framework from `package.json` and generate an optimal SSR-safe `netlify.toml`
+- `POST /api/tools/explain-cron` — Validate 5-field UTC Scheduled Function cron expressions (or `@hourly`/`@daily`/`@weekly`) and return the next 5 UTC execution timestamps
 
 ## Local CLI & MCP Server Integration
 
-- Repo Auditor CLI: `node scripts/cove-audit.mjs [targetDir] [--format json|markdown] [--fix] [--context <name>] [--env <file>] [--diagnose <log>] [--check-url <https://...>]`
+- Repo Auditor CLI: `node scripts/cove-audit.mjs [targetDir] [--format json|markdown] [--fix] [--context <name>] [--env <file>] [--cron "<expr>"] [--check-dns <domain>] [--diagnose <log>] [--check-url <https://...>]`
 - Cove MCP Server (stdio JSON-RPC 2.0): `node scripts/cove-mcp-server.mjs`
-  - Tools (11): `cove_lint_toml`, `cove_resolve_context`, `cove_simulate_redirects`, `cove_inspect_headers`, `cove_build_cache_headers`, `cove_audit_env`, `cove_diagnose_error`, `cove_scaffold_code`, `cove_check_live_url`, `cove_search_knowledge`, `cove_audit_repo`
+  - Tools (14): `cove_lint_toml`, `cove_resolve_context`, `cove_detect_framework`, `cove_simulate_redirects`, `cove_inspect_headers`, `cove_build_cache_headers`, `cove_audit_env`, `cove_explain_cron`, `cove_diagnose_error`, `cove_scaffold_code`, `cove_check_live_url`, `cove_check_dns`, `cove_search_knowledge`, `cove_audit_repo`
   - Resources (2): `cove://knowledge/netlify-ai.md`, `cove://knowledge/index.json`
 - Official Netlify MCP Server (for deploy/project mutations): `npx -y @netlify/mcp` or remote HTTP `https://mcp.netlify.com/mcp`
 - Official Netlify Agent Skills: `npx skills add netlify/context-and-tools --skill '*' --yes`
