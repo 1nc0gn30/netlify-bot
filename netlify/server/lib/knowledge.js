@@ -283,24 +283,26 @@ export async function searchKnowledge({ query = "", limit = 12 } = {}) {
 
   for (const source of SOURCE_CATALOG) {
     const file = join(cacheDir, `${source.id}.md`);
-    if (!existsSync(file)) continue;
-    try {
-      const text = (await readFile(file, "utf8")).trim();
-      if (!text) continue;
-      const score = terms.length ? scoreSource(source, text, terms) : 5;
-      if (!terms.length || score > 0) {
-        matches.push({
-          kind: "official-source",
-          id: source.id,
-          title: source.title,
-          url: source.url,
-          snippet: extractSnippet(text, terms),
-          chars: text.length,
-          score,
-        });
+    let text = "";
+    if (existsSync(file)) {
+      try {
+        text = (await readFile(file, "utf8")).trim();
+      } catch {
+        /* fall back to catalog metadata */
       }
-    } catch {
-      /* skip unreadable cache file */
+    }
+    const searchable = text || `${source.title} ${source.url}`;
+    const score = terms.length ? scoreSource(source, searchable, terms) : 5;
+    if (!terms.length || score > 0) {
+      matches.push({
+        kind: "official-source",
+        id: source.id,
+        title: source.title,
+        url: source.url,
+        snippet: text ? extractSnippet(text, terms) : source.title,
+        chars: text.length,
+        score,
+      });
     }
   }
 
@@ -336,26 +338,18 @@ export async function buildPromptKnowledge({ maxChars = 48_000, query = "" } = {
   for (let i = 0; i < SOURCE_CATALOG.length; i += 1) {
     const source = SOURCE_CATALOG[i];
     const file = join(cacheDir, `${source.id}.md`);
-    if (!existsSync(file)) continue;
-    try {
-      const text = (await readFile(file, "utf8")).trim();
-      if (!text) continue;
-      // Pin netlify-ai near the top; rank remaining docs by query relevance when a question is present.
-      const boost = source.id === "netlify-ai" ? 1000 : 0;
-      const score = boost + scoreSource(source, text, terms);
-      loaded.push({ source, text, score, order: i });
-    } catch {
-      // skip unreadable cache files
+    let text = "";
+    if (existsSync(file)) {
+      try {
+        text = (await readFile(file, "utf8")).trim();
+      } catch {
+        // fall back to catalog metadata when cache file is unreadable
+      }
     }
-  }
-  if (loaded.length === 0) {
-    // Cold-cache fallback (fresh checkout / serverless cold start): rank SOURCE_CATALOG metadata deterministically.
-    for (let i = 0; i < SOURCE_CATALOG.length; i += 1) {
-      const source = SOURCE_CATALOG[i];
-      const boost = source.id === "netlify-ai" ? 1000 : 0;
-      const score = boost + scoreSource(source, `${source.title} ${source.url}`, terms);
-      loaded.push({ source, text: "", score, order: i });
-    }
+    // Pin netlify-ai near the top; rank remaining docs by query relevance (falling back to catalog metadata on cold/partial cache).
+    const boost = source.id === "netlify-ai" ? 1000 : 0;
+    const score = boost + scoreSource(source, text || `${source.title} ${source.url}`, terms);
+    loaded.push({ source, text, score, order: i });
   }
   if (terms.length) {
     loaded.sort((a, b) => (b.score - a.score) || (a.order - b.order));
