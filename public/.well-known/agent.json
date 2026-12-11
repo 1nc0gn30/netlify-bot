@@ -1,0 +1,89 @@
+{
+  "name": "Cove — Community Netlify Bot & Workbench",
+  "version": "0.3.0",
+  "disclaimer": "Fan-made community developer guide and workbench. Not affiliated with Netlify.",
+  "url": "https://cove-netlify-bot.netlify.app/",
+  "repository": "https://github.com/1nc0gn30/netlify-bot",
+  "creator": {
+    "name": "Neal Frazier Tech",
+    "handle": "@1nc0gn30",
+    "url": "https://nullai.tech"
+  },
+  "documentation": {
+    "llmsTxt": "https://cove-netlify-bot.netlify.app/llms.txt",
+    "verifiedGuide": "https://cove-netlify-bot.netlify.app/netlify-ai.md",
+    "knowledgeApi": "https://cove-netlify-bot.netlify.app/api/knowledge",
+    "officialSourcesCount": 30,
+    "verifiedCliClaimsCount": 14
+  },
+  "httpTools": [
+    {
+      "id": "lint-toml",
+      "method": "POST",
+      "path": "/api/tools/lint-toml",
+      "auth": "none",
+      "description": "Parse, score, lint, and optionally auto-fix a netlify.toml configuration."
+    },
+    {
+      "id": "simulate-redirects",
+      "method": "POST",
+      "path": "/api/tools/simulate-redirects",
+      "auth": "none",
+      "description": "Trace _redirects or [[redirects]] TOML rules (single or batch paths[]) with splats, query params, conditions, static shadowing, and TOML conversion."
+    },
+    {
+      "id": "inspect-headers",
+      "method": "POST",
+      "path": "/api/tools/inspect-headers",
+      "auth": "none",
+      "description": "Evaluate effective response headers and security/caching posture for a route."
+    },
+    {
+      "id": "diagnose",
+      "method": "POST",
+      "path": "/api/tools/diagnose",
+      "auth": "none",
+      "description": "Deterministically diagnose Netlify build logs, deploy errors, and function stack traces."
+    },
+    {
+      "id": "scaffold",
+      "method": "POST",
+      "path": "/api/tools/scaffold",
+      "auth": "none",
+      "description": "Generate 2026 Netlify starter code for Functions, Edge, Server, Blobs, Database, AI Gateway, Async Workloads, and Forms."
+    },
+    {
+      "id": "check-url",
+      "method": "POST",
+      "path": "/api/tools/check-url",
+      "auth": "none",
+      "description": "SSRF-hardened live HTTPS header, Netlify Edge CDN, and discovery (robots/sitemap/llms) probe."
+    }
+  ],
+  "mcp": {
+    "localStdioCommand": "node scripts/cove-mcp-server.mjs",
+    "tools": [
+      "cove_lint_toml",
+      "cove_simulate_redirects",
+      "cove_inspect_headers",
+      "cove_diagnose_error",
+      "cove_scaffold_code",
+      "cove_check_live_url",
+      "cove_search_knowledge",
+      "cove_audit_repo"
+    ],
+    "resources": [
+      "cove://knowledge/netlify-ai.md",
+      "cove://knowledge/index.json"
+    ],
+    "officialNetlifyMcp": {
+      "remoteHttp": "https://mcp.netlify.com/mcp",
+      "localStdio": "npx -y @netlify/mcp"
+    }
+  },
+  "security": {
+    "localAgentsFailClosed": true,
+    "accountAccessMode": "read-only",
+    "paywalls": false
+  }
+}

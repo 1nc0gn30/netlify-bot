@@ -4,11 +4,11 @@
 > This is not an official Netlify document and is not affiliated with Netlify.
 > Only claims that were checked against official pages or a read-only CLI test are listed below.
 
-- Guide version: `0.1.0`
-- Last verified: 2026-11-22T14:43:55.560Z
+- Guide version: `0.3.0`
+- Last verified: 2026-12-11T05:27:18.574Z
 - CLI under test: `netlify-cli/27.20.0 linux-x64 node-v26.8.2`
-- Official sources fetched: 14 of 14
-- Official fetch time: 2026-11-22T14:43:29.933Z
+- Official sources fetched: 30 of 30
+- Official fetch time: 2026-12-11T05:27:03.825Z
 
 ## How this file is updated
 
@@ -22,6 +22,8 @@ Allowed tests are only:
 
 ## Changelog
 
+- `0.3.0` (2026-12-11T05:27:18.572Z): Verified 14 claims against CLI 27.20.0 and 30 official sources.
+- `0.2.0` (2026-12-10T06:12:56.497Z): Verified 14 claims against CLI 27.20.0 and 23 official sources.
 - `0.1.0` (2026-11-22T14:43:55.558Z): Verified 14 claims against CLI 27.20.0 and 14 official sources.
 
 ## Verified claims
@@ -90,53 +92,53 @@ The Netlify CLI reports a version in the form netlify-cli/<version>. Official ag
 - Result: pass
 - Excerpt: `ons] OPTIONS -a, --account-slug <slug> account slug to create the project under --disable-l`
 
-### functions-help
+### agents-help
 
-The netlify functions command manages Netlify Functions, including subcommands to create, build, invoke, list, and serve them.
+`netlify agents` manages remote Netlify Agent Runner tasks on Netlify infrastructure (`agents:create`, `agents:list`, `agents:show`, `agents:stop`).
 
-- Test: `netlify functions --help`
+- Test: `netlify agents --help`
 - Result: pass
-- Excerpt: `unction locally $ functions:invoke Trigger a function while in netlify dev with simulated`
+- Excerpt: `options] OPTIONS --debug Print debugging information --auth <token> Netlify auth`
 
-### env-help
+### database-help
 
-The netlify env command manages environment variables for a linked site using subcommands such as get, set, unset, list, and import.
+`netlify database` (alias `netlify db`) provisions and manages integrated Postgres databases and migrations (`database init`, `database connect`, `database migrations`, `database reset`).
 
-- Test: `netlify env --help`
+- Test: `netlify database --help`
 - Result: pass
-- Excerpt: `AR_NAME $ netlify env:set VAR_NAME value $ netlify env:unset VAR_NAME $ netlify env:import fil`
+- Excerpt: `command] OPTIONS --debug Print debugging information --auth <token> Ne`
 
-### blobs-help
+### create-help
 
-The netlify blobs command manages Netlify Blobs stores with subcommands to get, set, list, and delete stored values.
+`netlify create <prompt>` scaffolds a new Netlify project using a remote AI agent (`--agent`, `--model`, `--name`, `--git`, `--json`).
 
-- Test: `netlify blobs --help`
+- Test: `netlify create --help`
 - Result: pass
-- Excerpt: `XAMPLES $ netlify blobs:get my-store my-key $ netlify blobs:set my-store my-key This will go in`
+- Excerpt: `eate OPTIONS -a, --account-slug <slug> account slug to create the project under --agent <ag`
 
-### api-help
+### claim-help
 
-The netlify api command invokes Netlify API methods directly and supports listing available API methods with --list.
+`netlify claim --site <siteId> --token <token>` claims an anonymously deployed site and links it to your Netlify account.
 
-- Test: `netlify api --help`
+- Test: `netlify claim --help`
 - Result: pass
-- Excerpt: `help for command --list List out available API methods (default: false) DESCRIPTI`
+- Excerpt: `options] OPTIONS --debug Print debugging information --auth <token> Ne`
 
-### sites-list-help
+### serve-help
 
-The netlify sites:list command lists all Netlify sites you have access to and supports JSON output via --json.
+`netlify serve` builds the project for production and serves it locally without file-watching, mirroring production behavior.
 
-- Test: `netlify sites:list --help`
+- Test: `netlify serve --help`
 - Result: pass
-- Excerpt: `help for command --json Output project data as JSON`
+- Excerpt: `options] OPTIONS --context <context> Specify a deploy context for environment`
 
-### unlink-help
+### logs-help
 
-The netlify unlink command disconnects the current local project directory from its linked Netlify site.
+`netlify logs` streams or views project logs (functions, edge functions, and deploy activity) from the terminal.
 
-- Test: `netlify unlink --help`
+- Test: `netlify logs --help`
 - Result: pass
-- Excerpt: `Unlink a local folder from a Netlify project USAGE $ netlify unlink [options]`
+- Excerpt: `ons] OPTIONS -d, --deploy-id <deploy-id> Show logs for a specific deploy by ID,`
 
 ## Source-backed notes
 
@@ -145,20 +147,42 @@ These notes are taken from official pages that were fetched successfully. They w
 - Official agent setup lives at https://netlify.ai and lists a stepwise flow: install the CLI (upgrade if older than 27.20.0), log in with `netlify login --request`, run `netlify init` for skills and MCP, then link or create a project and deploy only after the folder is linked. — source: https://netlify.ai
 - Netlify Server is a long-running Node.js backend declared at `netlify/server/index.ts` (or .js/.mjs/.mts). It can hold WebSockets and SSE connections. Locally it runs with Netlify CLI 27.17.0 or later via `netlify dev`. This is separate from Preview Servers and from `netlify dev --live`. — source: https://docs.netlify.com/build/server/get-started/
 - Preview Servers run `netlify dev` in a Netlify-managed container. They need a linked site, a git branch, and authenticated collaborators. The URL looks like `https://devserver-BRANCH--SITE.netlify.app`. They are not a public unauthenticated share link, and they auto-shutoff after 30 minutes of inactivity. — source: https://docs.netlify.com/manage/preview-servers/overview/
+- Netlify AI Gateway automatically injects provider credentials and custom base URLs (`OPENAI_API_KEY`/`OPENAI_BASE_URL`, `ANTHROPIC_API_KEY`/`ANTHROPIC_BASE_URL`, `GEMINI_API_KEY`/`GOOGLE_GEMINI_BASE_URL`, `OPENROUTER_API_KEY`/`OPENROUTER_BASE_URL`, plus `NETLIFY_AI_GATEWAY_KEY`/`NETLIFY_AI_GATEWAY_URL`) into deployed compute contexts once a credit-based site has at least one production deploy. — source: https://docs.netlify.com/build/ai-gateway/overview/
+- Netlify Agent Runners execute cloud coding agents (Claude Code, OpenAI Codex, Google Antigravity, Meta Muse, OpenCode) connected to your repo, deploy previews, and Connectors (Linear, Notion, Stripe, Snowflake). Trigger from the dashboard or `netlify agents:create`. — source: https://docs.netlify.com/build/build-with-ai/agent-runners/overview/
+- Official Netlify agent tooling includes Netlify Skills (`npx skills add netlify/context-and-tools --skill '*' --yes`) and the Netlify MCP Server (`npx -y @netlify/mcp` locally or remote HTTP at `https://mcp.netlify.com/mcp`). — source: https://docs.netlify.com/build/build-with-ai/agent-setup-guides/agent-setup-overview/
+- Netlify Database (`@netlify/database`, `netlify database init`) provides managed Postgres with isolated per-branch database branching for Deploy Previews and platform-managed migrations. — source: https://docs.netlify.com/build/data-and-storage/netlify-database/
+- Netlify Async Workloads provide durable, event-driven multi-step background functions with automatic retries, scheduling, and priority queues. — source: https://docs.netlify.com/build/async-workloads/overview/
+- Netlify Image CDN transforms relative or allowed remote images on demand at `/.netlify/images?url=...&w=...&h=...&fit=...&fm=...&q=...` with automatic AVIF/WebP negotiation and atomic deploy cache invalidation. — source: https://docs.netlify.com/build/image-cdn/overview/
 
 ## Official sources in the latest fetch
 
 - Netlify setup for AI agents: https://netlify.ai — ok
 - Netlify docs index for LLMs: https://docs.netlify.com/llms.txt — ok
+- Netlify AI Gateway overview: https://docs.netlify.com/build/ai-gateway/overview.md — ok
+- Agent Runners & Connectors: https://docs.netlify.com/build/build-with-ai/agent-runners/overview.md — ok
+- Agent Setup, Skills & MCP Server: https://docs.netlify.com/build/build-with-ai/agent-setup-guides/agent-setup-overview.md — ok
 - Netlify Server overview: https://docs.netlify.com/build/server.md — ok
 - Get started with Netlify Server: https://docs.netlify.com/build/server/get-started.md — ok
 - Netlify Server local development: https://docs.netlify.com/build/server/local-development.md — ok
 - Netlify Functions overview: https://docs.netlify.com/build/functions/overview.md — ok
 - Get started with Functions: https://docs.netlify.com/build/functions/get-started.md — ok
 - Edge Functions overview: https://docs.netlify.com/build/edge-functions/overview.md — ok
+- Async Workloads overview: https://docs.netlify.com/build/async-workloads/overview.md — ok
+- Netlify Database (Postgres): https://docs.netlify.com/build/data-and-storage/netlify-database/index.md — ok
+- Netlify Database getting started: https://docs.netlify.com/build/data-and-storage/netlify-database/getting-started.md — ok
 - Netlify Blobs: https://docs.netlify.com/build/data-and-storage/netlify-blobs.md — ok
+- Netlify Image CDN: https://docs.netlify.com/build/image-cdn/overview.md — ok
+- Caching & Cache-Control overview: https://docs.netlify.com/build/caching/caching-overview.md — ok
+- Netlify Cache API: https://docs.netlify.com/build/caching/cache-api.md — ok
 - Netlify Forms setup: https://docs.netlify.com/manage/forms/setup.md — ok
-- Redirects: https://docs.netlify.com/manage/routing/redirects/overview.md — ok
+- Redirects & Rewrites: https://docs.netlify.com/manage/routing/redirects/overview.md — ok
+- File-based configuration (netlify.toml): https://docs.netlify.com/build/configure-builds/file-based-configuration.md — ok
+- Environment Variables overview: https://docs.netlify.com/build/environment-variables/overview.md — ok
+- Secrets Controller & Scanning: https://docs.netlify.com/build/environment-variables/secrets-controller.md — ok
+- Netlify Build Plugins: https://docs.netlify.com/extend/develop-and-share/develop-build-plugins.md — ok
+- Custom Domains & DNS: https://docs.netlify.com/manage/domains/domains-fundamentals/understand-domains.md — ok
+- HTTPS & SSL Certificates: https://docs.netlify.com/manage/domains/secure-domains-with-https/https-ssl.md — ok
+- DNS & HTTPS Troubleshooting: https://docs.netlify.com/manage/domains/troubleshooting-tips.md — ok
 - Get started with the CLI: https://docs.netlify.com/api-and-cli-guides/cli-guides/get-started-with-cli.md — ok
 - Preview Servers: https://docs.netlify.com/manage/preview-servers/overview.md — ok
 - netlify dev command (CLI docs): https://github.com/netlify/cli/blob/main/docs/commands/dev.md — ok

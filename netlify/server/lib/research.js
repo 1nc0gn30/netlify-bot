@@ -55,6 +55,42 @@ const BASELINE_TESTS = [
     claim: "`netlify sites:create` creates a new Netlify project. `--name` and `--account-slug` can be passed so the command does not need an interactive prompt.",
     verify: (result) => result.ok && (helpMentions(result.output, "--name") || helpMentions(result.output, "create")),
   },
+  {
+    id: "agents-help",
+    command: "netlify agents --help",
+    claim: "`netlify agents` manages remote Netlify Agent Runner tasks on Netlify infrastructure (`agents:create`, `agents:list`, `agents:show`, `agents:stop`).",
+    verify: (result) => result.ok && helpMentions(result.output, "agents:create"),
+  },
+  {
+    id: "database-help",
+    command: "netlify database --help",
+    claim: "`netlify database` (alias `netlify db`) provisions and manages integrated Postgres databases and migrations (`database init`, `database connect`, `database migrations`, `database reset`).",
+    verify: (result) => result.ok && helpMentions(result.output, "migrations"),
+  },
+  {
+    id: "create-help",
+    command: "netlify create --help",
+    claim: "`netlify create <prompt>` scaffolds a new Netlify project using a remote AI agent (`--agent`, `--model`, `--name`, `--git`, `--json`).",
+    verify: (result) => result.ok && helpMentions(result.output, "--agent"),
+  },
+  {
+    id: "claim-help",
+    command: "netlify claim --help",
+    claim: "`netlify claim --site <siteId> --token <token>` claims an anonymously deployed site and links it to your Netlify account.",
+    verify: (result) => result.ok && helpMentions(result.output, "--site") && helpMentions(result.output, "--token"),
+  },
+  {
+    id: "serve-help",
+    command: "netlify serve --help",
+    claim: "`netlify serve` builds the project for production and serves it locally without file-watching, mirroring production behavior.",
+    verify: (result) => result.ok && helpMentions(result.output, "serve"),
+  },
+  {
+    id: "logs-help",
+    command: "netlify logs --help",
+    claim: "`netlify logs` streams or views project logs (functions, edge functions, and deploy activity) from the terminal.",
+    verify: (result) => result.ok && helpMentions(result.output, "logs"),
+  },
 ];
 
 async function loadChangelog() {
@@ -253,6 +289,48 @@ export async function runResearch({ signal, includeModelProposals = false, local
     extraClaims.push({
       text: "Preview Servers run `netlify dev` in a Netlify-managed container. They need a linked site, a git branch, and authenticated collaborators. The URL looks like `https://devserver-BRANCH--SITE.netlify.app`. They are not a public unauthenticated share link, and they auto-shutoff after 30 minutes of inactivity.",
       source: "https://docs.netlify.com/manage/preview-servers/overview/",
+    });
+  }
+  const aiGw = official.sources?.find((s) => s.id === "ai-gateway" && s.ok);
+  if (aiGw) {
+    extraClaims.push({
+      text: "Netlify AI Gateway automatically injects provider credentials and custom base URLs (`OPENAI_API_KEY`/`OPENAI_BASE_URL`, `ANTHROPIC_API_KEY`/`ANTHROPIC_BASE_URL`, `GEMINI_API_KEY`/`GOOGLE_GEMINI_BASE_URL`, `OPENROUTER_API_KEY`/`OPENROUTER_BASE_URL`, plus `NETLIFY_AI_GATEWAY_KEY`/`NETLIFY_AI_GATEWAY_URL`) into deployed compute contexts once a credit-based site has at least one production deploy.",
+      source: "https://docs.netlify.com/build/ai-gateway/overview/",
+    });
+  }
+  const agentRunners = official.sources?.find((s) => s.id === "agent-runners" && s.ok);
+  if (agentRunners) {
+    extraClaims.push({
+      text: "Netlify Agent Runners execute cloud coding agents (Claude Code, OpenAI Codex, Google Antigravity, Meta Muse, OpenCode) connected to your repo, deploy previews, and Connectors (Linear, Notion, Stripe, Snowflake). Trigger from the dashboard or `netlify agents:create`.",
+      source: "https://docs.netlify.com/build/build-with-ai/agent-runners/overview/",
+    });
+  }
+  const agentSetup = official.sources?.find((s) => s.id === "agent-setup" && s.ok);
+  if (agentSetup) {
+    extraClaims.push({
+      text: "Official Netlify agent tooling includes Netlify Skills (`npx skills add netlify/context-and-tools --skill '*' --yes`) and the Netlify MCP Server (`npx -y @netlify/mcp` locally or remote HTTP at `https://mcp.netlify.com/mcp`).",
+      source: "https://docs.netlify.com/build/build-with-ai/agent-setup-guides/agent-setup-overview/",
+    });
+  }
+  const db = official.sources?.find((s) => s.id === "database" && s.ok);
+  if (db) {
+    extraClaims.push({
+      text: "Netlify Database (`@netlify/database`, `netlify database init`) provides managed Postgres with isolated per-branch database branching for Deploy Previews and platform-managed migrations.",
+      source: "https://docs.netlify.com/build/data-and-storage/netlify-database/",
+    });
+  }
+  const asyncWl = official.sources?.find((s) => s.id === "async-workloads" && s.ok);
+  if (asyncWl) {
+    extraClaims.push({
+      text: "Netlify Async Workloads provide durable, event-driven multi-step background functions with automatic retries, scheduling, and priority queues.",
+      source: "https://docs.netlify.com/build/async-workloads/overview/",
+    });
+  }
+  const imgCdn = official.sources?.find((s) => s.id === "image-cdn" && s.ok);
+  if (imgCdn) {
+    extraClaims.push({
+      text: "Netlify Image CDN transforms relative or allowed remote images on demand at `/.netlify/images?url=...&w=...&h=...&fit=...&fm=...&q=...` with automatic AVIF/WebP negotiation and atomic deploy cache invalidation.",
+      source: "https://docs.netlify.com/build/image-cdn/overview/",
     });
   }
 

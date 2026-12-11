@@ -29,6 +29,7 @@
   function isKnownProvider(id) {
     if (!id || !catalog) return false;
     return (catalog.local || []).some((item) => item.id === id)
+      || (catalog.gateway || []).some((item) => item.id === id)
       || (catalog.cloud || []).some((item) => item.id === id);
   }
 
@@ -37,6 +38,7 @@
     if (isKnownProvider(stored)) return stored;
     if (catalog?.defaultId && isKnownProvider(catalog.defaultId)) return catalog.defaultId;
     if (catalog?.local?.[0]?.id) return catalog.local[0].id;
+    if (catalog?.gateway?.[0]?.id) return catalog.gateway[0].id;
     if (catalog?.cloud?.[0]?.id) return catalog.cloud[0].id;
     return stored || "";
   }
@@ -84,8 +86,9 @@
 
   function providerLabel(id) {
     const local = catalog?.local?.find((p) => p.id === id);
+    const gw = catalog?.gateway?.find((p) => p.id === id);
     const cloud = catalog?.cloud?.find((p) => p.id === id);
-    return local?.label || cloud?.label || id;
+    return local?.label || gw?.label || cloud?.label || id;
   }
 
   function render() {
@@ -149,9 +152,25 @@
     const skipped = (catalog.skipped || []).map((item) => `<li><strong>${escapeHtml(item.id)}</strong> — ${escapeHtml(item.reason)}</li>`).join("");
     const errorHtml = lastError ? `<p class="account-error">${escapeHtml(lastError)}</p>` : "";
 
+    const gatewaySection = (catalog.gateway || []).length
+      ? `<section class="account-card">
+          <p class="eyebrow">Platform Gateway</p>
+          <h3>Netlify AI Gateway</h3>
+          <div class="provider-list">${catalog.gateway.map((item) => `
+            <label class="provider-card">
+              <input type="radio" name="cove-provider" value="${escapeHtml(item.id)}" ${selected === item.id ? "checked" : ""} />
+              <span>
+                <strong>${escapeHtml(item.label)}</strong>
+                <span class="account-copy">${escapeHtml(item.authLabel)}</span>
+              </span>
+            </label>`).join("")}</div>
+        </section>`
+      : "";
+
     panel.innerHTML = `
       ${errorHtml}
       <p class="account-lead">Choose who answers. Local CLIs, when offered, run only on this machine for local requests. On a public or tunneled URL they are disabled — use an API key kept in this browser tab only, or sign in with OpenRouter. Keys are never written to disk or application logs. Cove does not show a sign-in button unless that provider actually offers third-party OAuth for model inference.</p>
+      ${gatewaySection}
       <section class="account-card">
         <p class="eyebrow">This machine</p>
         <h3>Local CLIs</h3>

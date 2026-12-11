@@ -1,41 +1,61 @@
 #!/usr/bin/env node
 /**
- * Cove CLI Auditor — deterministic local auditor for any Netlify repository.
+ * Cove CLI Auditor — deterministic local & CI auditor for any Netlify repository.
  *
  * Usage:
- *   node scripts/cove-audit.mjs [targetDir] [--json] [--test-path /api/health] [--headers-path /] [--fix]
+ *   node scripts/cove-audit.mjs [targetDir] [options]
  *
- * Checks:
- *   - netlify.toml syntax, security headers, Node runtime, bundler, redirect ordering, secret leaks
- *   - _redirects or [[redirects]] trace for --test-path
- *   - _headers or [[headers]] security & caching grade for --headers-path
- *   - Publish directory hygiene: robots.txt, sitemap.xml, index.html viewport/JSON-LD/OpenGraph/alt tags
+ * Options:
+ *   --json                   Output machine-readable JSON
+ *   --format <human|json|markdown> Output format (markdown is ideal for PR comments)
+ *   --test-path <path>       Path to trace against redirects (default: /api/health)
+ *   --headers-path <path>    Path to evaluate effective headers (default: /)
+ *   --fix                    Apply safe deterministic fixes to netlify.toml
+ *   --context <name>         Resolve netlify.toml deploy context inheritance (production, deploy-preview, etc.)
+ *   --env <file>             Audit a local .env file safely (never prints raw secret values)
+ *   --diagnose <file|text>   Diagnose a Netlify build/deploy/function error log
+ *   --check-url <https://..> SSRF-hardened live HTTPS header, Edge CDN & discovery probe
  */
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import {
+  auditEnvFile,
   autoFixNetlifyToml,
+  detectFrameworkFromPackageJson,
+  diagnoseNetlifyError,
+  formatAuditMarkdown,
   inspectHeaders,
   lintNetlifyToml,
+  resolveContextConfig,
   simulateRedirects,
 } from "../public/tools-engine.js";
+import { probeLiveUrl } from "../netlify/server/lib/url-probe.js";
 
 function parseArgs(argv) {
   const opts = {
     targetDir: ".",
-    json: false,
+    format: "human",
     fix: false,
     testPath: "/api/health",
     headersPath: "/",
+    context: null,
+    envFile: null,
+    diagnose: null,
+    checkUrl: null,
     help: false,
   };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === "--help" || arg === "-h") opts.help = true;
-    else if (arg === "--json") opts.json = true;
+    else if (arg === "--json") opts.format = "json";
+    else if (arg === "--format" && argv[i + 1]) opts.format = argv[++i].toLowerCase();
     else if (arg === "--fix") opts.fix = true;
     else if (arg === "--test-path" && argv[i + 1]) opts.testPath = argv[++i];
     else if (arg === "--headers-path" && argv[i + 1]) opts.headersPath = argv[++i];
+    else if (arg === "--context" && argv[i + 1]) opts.context = argv[++i];
+    else if (arg === "--env" && argv[i + 1]) opts.envFile = argv[++i];
+    else if (arg === "--diagnose" && argv[i + 1]) opts.diagnose = argv[++i];
+    else if (arg === "--check-url" && argv[i + 1]) opts.checkUrl = argv[++i];
     else if (!arg.startsWith("-")) opts.targetDir = arg;
   }
   return opts;
@@ -64,6 +84,9 @@ function auditPublishDir(root, publishRel) {
   const sitemapPath = join(pubDir, "sitemap.xml");
   add("sitemap-xml", existsSync(sitemapPath), existsSync(sitemapPath) ? "sitemap.xml present." : "Missing sitemap.xml in publish directory.");
 
+  const llmsPath = join(pubDir, "llms.txt");
+  add("llms-txt", existsSync(llmsPath), existsSync(llmsPath) ? "llms.txt present for AI agent discovery." : "Optional: add llms.txt for AI agent discovery.", "info");
+
   const indexPath = join(pubDir, "index.html");
   if (existsSync(indexPath)) {
     const html = readFileSync(indexPath, "utf8");
@@ -91,6 +114,17 @@ function auditPublishDir(root, publishRel) {
 
 export function auditRepo(targetDir, opts = {}) {
   const root = resolve(targetDir || ".");
+  const pkgPath = join(root, "package.json");
+  let pkg = null;
+  if (existsSync(pkgPath)) {
+    try {
+      pkg = JSON.parse(readFileSync(pkgPath, "utf8"));
+    } catch {
+      pkg = null;
+    }
+  }
+  const framework = detectFrameworkFromPackageJson(pkg);
+
   const tomlPath = join(root, "netlify.toml");
   const hasToml = existsSync(tomlPath);
   let tomlRaw = hasToml ? readFileSync(tomlPath, "utf8") : "";
@@ -115,7 +149,17 @@ export function auditRepo(targetDir, opts = {}) {
         summary: {},
       };
 
-  const publishRel = tomlReport.summary?.publish || "public";
+  // Framework-aware advisory: warn if Next.js/Nuxt/Remix SSR has a manual SPA catch-all
+  const frameworkWarnings = [];
+  if (
+    framework.isSsr &&
+    ["nextjs", "nuxt", "remix"].includes(framework.id) &&
+    /from\s*=\s*"\/\*"[\s\S]{0,80}to\s*=\s*"\/index\.html"/.test(tomlRaw)
+  ) {
+    frameworkWarnings.push(`${framework.label} handles SSR routing natively — a manual \`/* -> /index.html 200\` SPA rewrite can intercept SSR routes.`);
+  }
+
+  const publishRel = tomlReport.summary?.publish || framework.defaultPublish || "public";
   const pubDir = resolve(root, publishRel);
 
   const redirectsFile = existsSync(join(pubDir, "_redirects"))
@@ -144,6 +188,8 @@ export function auditRepo(targetDir, opts = {}) {
   return {
     ok: hardErrors.length === 0,
     targetDir: root,
+    framework,
+    frameworkWarnings,
     tomlPath: hasToml ? tomlPath : null,
     fixesApplied: tomlFixes,
     toml: tomlReport,
@@ -163,6 +209,9 @@ export function auditRepo(targetDir, opts = {}) {
 function printHuman(report) {
   console.log(`\nCove Netlify Repo Audit — ${report.targetDir}`);
   console.log("=".repeat(64));
+  console.log(`Framework    : ${report.framework.label} (${report.framework.isSsr ? "SSR / Server" : "Static / SPA"})`);
+  for (const note of report.framework.notes || []) console.log(`  [INFO] ${note}`);
+  for (const fw of report.frameworkWarnings || []) console.log(`  [WARN] ${fw}`);
   console.log(`netlify.toml : Grade ${report.toml.grade} (${report.toml.score}/100) · publish=${report.toml.summary?.publish || "(none)"} · redirects=${report.toml.summary?.redirectCount ?? 0} · headers=${report.toml.summary?.headerCount ?? 0}`);
   if (report.fixesApplied.length) {
     console.log("Auto-fixes applied:");
@@ -196,17 +245,111 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     console.log(`Usage: node scripts/cove-audit.mjs [targetDir] [options]
 
 Options:
-  --json                Output machine-readable JSON report
-  --test-path <path>    Path to trace against redirects (default: /api/health)
-  --headers-path <path> Path to evaluate effective headers (default: /)
-  --fix                 Apply safe deterministic fixes to netlify.toml
-  -h, --help            Show this help
+  --json                         Output machine-readable JSON report
+  --format <human|json|markdown> Output format (default: human)
+  --test-path <path>             Path to trace against redirects (default: /api/health)
+  --headers-path <path>          Path to evaluate effective headers (default: /)
+  --fix                          Apply safe deterministic fixes to netlify.toml
+  --context <name>               Resolve netlify.toml deploy context cascade (production, deploy-preview, etc.)
+  --env <file>                   Audit a local .env file safely without printing secret values
+  --diagnose <file|text>         Diagnose a Netlify build/deploy/function error
+  --check-url <https://...>      SSRF-hardened live HTTPS header & Netlify Edge probe
+  -h, --help                     Show this help
 `);
     process.exit(0);
   }
+
+  if (opts.envFile) {
+    const envPath = resolve(opts.envFile);
+    if (!existsSync(envPath)) {
+      console.error(`File not found: ${envPath}`);
+      process.exit(1);
+    }
+    const envReport = auditEnvFile(readFileSync(envPath, "utf8"), { context: opts.context || "production" });
+    if (opts.format === "json") {
+      console.log(JSON.stringify(envReport, null, 2));
+    } else {
+      console.log(`\nCove .env Security Audit — ${envPath}`);
+      console.log(`Grade ${envReport.grade} (${envReport.score}/100) · ${envReport.totalVars} vars (${envReport.secretVarsCount} secret-like, ${envReport.clientVarsCount} client-prefixed)`);
+      if (!envReport.issues.length) console.log("  [PASS] Zero .env security or syntax issues.");
+      for (const issue of envReport.issues) console.log(`  [${issue.level.toUpperCase()}] ${issue.code}: ${issue.msg}`);
+      if (envReport.omitKeysHint) console.log(`\nSuggested public omit list:\n  ${envReport.omitKeysHint}`);
+      if (envReport.cliCommands.length) {
+        console.log(`\nMasked Netlify CLI import commands (${envReport.context}):`);
+        for (const cmd of envReport.cliCommands) console.log(`  ${cmd}`);
+      }
+      console.log();
+    }
+    process.exit(envReport.ok ? 0 : 1);
+  }
+
+  if (opts.context) {
+    const tomlPath = join(resolve(opts.targetDir), "netlify.toml");
+    if (!existsSync(tomlPath)) {
+      console.error(`No netlify.toml found at ${tomlPath}`);
+      process.exit(1);
+    }
+    const resolved = resolveContextConfig(readFileSync(tomlPath, "utf8"), opts.context);
+    if (opts.format === "json") {
+      console.log(JSON.stringify(resolved, null, 2));
+    } else {
+      console.log(`\nCove Deploy Context Cascade — [${resolved.context}] (${tomlPath})`);
+      console.log(`Explicit block: ${resolved.hasExplicitContext ? "yes" : "no (inherits [build])"} · Known contexts: ${resolved.availableContexts.join(", ")}`);
+      console.log("Build:");
+      for (const [k, v] of Object.entries(resolved.build)) {
+        console.log(`  ${k} = ${JSON.stringify(v)}  (from ${resolved.buildSources[k]})`);
+      }
+      const envEntries = Object.entries(resolved.environment);
+      if (envEntries.length) {
+        console.log("Environment:");
+        for (const [k, v] of envEntries) {
+          console.log(`  ${k} = ${JSON.stringify(v)}  (from ${resolved.envSources[k]})`);
+        }
+      }
+      for (const w of resolved.warnings) console.log(`  [WARN] ${w}`);
+      console.log();
+    }
+    process.exit(0);
+  }
+
+  if (opts.diagnose) {
+    const raw = existsSync(opts.diagnose) ? readFileSync(opts.diagnose, "utf8") : opts.diagnose;
+    const diag = diagnoseNetlifyError(raw);
+    if (opts.format === "json") {
+      console.log(JSON.stringify(diag, null, 2));
+    } else {
+      console.log(`\nCove Netlify Error Doctor — ${diag.summary}`);
+      for (const m of diag.matches) {
+        console.log(`\n[${m.category} · ${m.confidence.toUpperCase()}] ${m.title}`);
+        console.log(`Cause: ${m.cause}`);
+        console.log(`Fix  : ${m.fixSummary}`);
+        console.log(`Docs : ${m.docsUrl}`);
+        console.log(`---\n${m.snippet}\n---`);
+      }
+    }
+    process.exit(0);
+  }
+
+  if (opts.checkUrl) {
+    const live = await probeLiveUrl(opts.checkUrl, { checkDiscovery: true });
+    if (opts.format === "json") {
+      console.log(JSON.stringify(live, null, 2));
+    } else {
+      console.log(`\nCove Live Probe — ${live.url}`);
+      console.log(`HTTP ${live.status} · ${live.latencyMs}ms · ${live.isNetlify ? "Netlify Edge CDN" : live.netlifyEdge?.server || "HTTPS"} · Grade ${live.grade} (${live.score}/100)`);
+      if (live.discovery) {
+        console.log(`Discovery: robots.txt=${live.discovery.robotsTxt.status} · sitemap.xml=${live.discovery.sitemapXml.status} · llms.txt=${live.discovery.llmsTxt.status}`);
+      }
+      for (const c of live.checks) console.log(`  [${c.ok ? "PASS" : c.level.toUpperCase()}] ${c.header}: ${c.msg}`);
+    }
+    process.exit(live.ok ? 0 : 1);
+  }
+
   const report = auditRepo(opts.targetDir, opts);
-  if (opts.json) {
+  if (opts.format === "json") {
     console.log(JSON.stringify(report, null, 2));
+  } else if (opts.format === "markdown" || opts.format === "md") {
+    console.log(formatAuditMarkdown(report));
   } else {
     printHuman(report);
   }

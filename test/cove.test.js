@@ -306,6 +306,23 @@ test("netlify account: CLI ticket flow, Web OAuth flow, token flow, persistence,
       if (u.endsWith("/api/v1/user")) {
         return new Response(JSON.stringify({ id: "u1", full_name: "Test User", email: "test@example.com" }), { status: 200 });
       }
+      if (u.includes("/api/v1/sites/s1/deploys")) {
+        return new Response(
+          JSON.stringify([
+            {
+              id: "dep_1",
+              state: "ready",
+              context: "production",
+              branch: "main",
+              commit_ref: "abcdef1234567890",
+              deploy_time: 14,
+              deploy_ssl_url: "https://dep-1--cove-demo.netlify.app",
+              published_at: "2026-12-10T01:00:00Z",
+            },
+          ]),
+          { status: 200 },
+        );
+      }
       if (u.includes("/api/v1/sites")) {
         return new Response(
           JSON.stringify([
@@ -356,6 +373,19 @@ test("netlify account: CLI ticket flow, Web OAuth flow, token flow, persistence,
     const ctx = accountContextText(sessionId);
     assert.match(ctx, /cove-demo/);
     assert.ok(!ctx.includes("nfp_test_cli_token"));
+
+    // Read-only recent deploys endpoint works for linked site
+    const deploysRes = await handleRequest(
+      new Request("http://127.0.0.1:8971/api/netlify/sites/s1/deploys", {
+        headers: { "x-cove-session": sessionId },
+      }),
+    );
+    assert.equal(deploysRes.status, 200);
+    const deploysData = await deploysRes.json();
+    assert.equal(deploysData.ok, true);
+    assert.equal(deploysData.deploys.length, 1);
+    assert.equal(deploysData.deploys[0].branch, "main");
+    assert.equal(deploysData.deploys[0].deployTime, 14);
 
     // 3. Disconnect
     const discRes = await handleRequest(

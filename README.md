@@ -8,7 +8,7 @@
   <img src="./public/assets/cove-stone-idle.webp" alt="Cove mascot — Buoy, a sculpted cream stone with a glowing cyan inlet" width="220" />
 </p>
 
-Cove combines an interactive community guide (with its articulated mascot **Buoy**) and a 100% deterministic Netlify configuration workbench. Chat answers are grounded in 14 official pages from [netlify.ai](https://netlify.ai) and [docs.netlify.com](https://docs.netlify.com) ranked per question, alongside read-only CLI checks (`netlify --version`, `netlify --help`, `netlify <command> --help`) compiled into [`knowledge/netlify-ai.md`](knowledge/netlify-ai.md) and served at `/netlify-ai.md`.
+Cove combines an interactive community guide (with its articulated mascot **Buoy**) and a 100% deterministic 6-tool Netlify developer workbench. Chat answers are grounded in **30 official 2026 pages** from [netlify.ai](https://netlify.ai) and [docs.netlify.com](https://docs.netlify.com) — including **AI Gateway**, **Agent Runners**, **Netlify Database**, **Netlify Server**, **Async Workloads**, **Image CDN**, **Cache API**, **Secrets Controller**, **Custom Domains & SSL**, **Functions**, **Blobs**, **Redirects**, and **MCP** — ranked per question, alongside **14 read-only CLI checks** compiled into [`knowledge/netlify-ai.md`](knowledge/netlify-ai.md) and served at `/netlify-ai.md`.
 
 ---
 
@@ -62,33 +62,35 @@ flowchart LR
 
 ## Key Capabilities
 
-### 1. Interactive Cove Bot & Grounded Chat
-- **Query-Ranked Knowledge Grounding**: Ranks the 14 cached official Netlify sources against each user question before assembling the prompt budget so deep topics (Redirects, Blobs, Forms, Edge Functions, CLI flags) are never truncated out.
-- **No-Key Grounded Docs Search (`/docs <topic>`)**: Visitors with no AI API key can still type `/docs redirects` or browse the in-app **Documentation Explorer** powered by `GET /api/knowledge`.
+### 1. Interactive Cove Bot, Key-Free Mode & Grounded Chat
+- **Query-Ranked 2026 Knowledge Grounding**: Ranks 30 cached official Netlify sources against each user question before assembling the prompt budget.
+- **Key-Free Mode (`/docs` & `/diagnose`)**: Toggle **Key-Free** right in the chat header (or run `/docs <topic>` and `/diagnose <error>`) to search all 30 official docs, 14 verified CLI claims, and 18 deterministic error signatures with **zero API key required**.
 - **Chat-to-Workbench Handoff**: Any `toml` or `_redirects` code fence in Cove's replies displays a **Load in Studio** or **Test in Simulator** button that loads the snippet straight into the Workbench.
-- **BYOK & OpenRouter PKCE**: Bring your own OpenAI, Anthropic, Google Gemini, or xAI key (stored strictly in browser tab `sessionStorage`) or sign in via official OpenRouter OAuth PKCE.
-- **Local Conversation History**: Browser-local thread persistence with automatic titling, fixed-vocabulary tagging, search, Markdown export, and JSON export.
+- **BYOK, OpenRouter PKCE & Opt-In Netlify AI Gateway**: Bring your own OpenAI, Anthropic, Google Gemini, or xAI key (tab `sessionStorage`), sign in via OpenRouter PKCE, or opt in to Netlify's auto-injected AI Gateway (`COVE_ENABLE_AI_GATEWAY=1`).
+- **Read-Only Netlify Site Inspector + Conversation Import/Export**: Link a Netlify account via CLI ticket, Web OAuth, or PAT to expand recent deploy history (`GET /api/netlify/sites/:id/deploys`), load site build settings into Studio, or probe live headers. Conversations support Markdown export, JSON backup, and JSON import.
 
-### 2. Deterministic Netlify Workbench (`public/tools-engine.js`)
-The exact same zero-dependency module powers the in-browser Workbench, the stateless `/api/tools/*` HTTP routes, and the local CLI auditor:
-1. **`netlify.toml` Studio, Auditor & Auto-Fixer**: Generates configs across 5 presets (Static/SPA, Functions+Blobs, Netlify Server, Edge+Security, Monorepo), grades configs `A+` to `F` (`0–100`), catches shadowed redirects, loops, EOL Node versions, invalid `node_bundler` values, immutable HTML caching, and hardcoded secret leaks, and repairs common issues in one click.
-2. **Redirect & Rewrite Simulator + TOML Transpiler**: Parses both `_redirects` and `[[redirects]]` TOML, evaluates splats (`*`), named params (`:slug`), query strings (`?id=42`), geo/role conditions (`Country=us`), and **static-file shadowing** (`301` vs `301!`), displays a line-by-line evaluation trace, and converts bidirectionally between `_redirects` and `netlify.toml`.
-3. **Headers & Security Inspector**: Merges matching `_headers` or `[[headers]]` blocks for any URL path, previews effective response headers, checks clickjacking/MIME/referrer/permissions/CSP rules, and flags immutable HTML caching bugs.
-4. **CLI Command Forge**: Builds copy-ready `netlify dev`, `deploy`, `functions:invoke`, `env:set`, `blobs:list`, `login --request`, and `init` commands with editable arguments and CLI exit-code reference.
+### 2. Deterministic 6-Tool Netlify Workbench (`public/tools-engine.js`)
+The exact same zero-dependency engine powers the in-browser Workbench, stateless `/api/tools/*` HTTP routes, local CLI auditor, and Cove's 8-tool MCP server:
+1. **`netlify.toml` Studio, Auditor & Auto-Fixer**: 5 presets + local file import (`Import file`) + PR-ready Markdown audit export (`Copy Audit MD`), grading configs `A+` to `F` (`0–100`) and repairing common pitfalls in one click.
+2. **Redirect Simulator, Batch Matrix & TOML Transpiler**: Parses `_redirects` and `[[redirects]]` TOML, evaluates splats, params, query strings, `Country`/`Language`/`Role` conditions, and static-file shadowing (`301` vs `301!`), includes a multi-route **Batch Matrix** view, and converts bidirectionally between `_redirects` and TOML.
+3. **Headers & Live Edge Probe**: Merges offline `_headers` / `[[headers]]` OR probes any public `https://` site (`POST /api/tools/check-url`, SSRF-hardened) for Netlify Edge CDN telemetry (`server: Netlify`, `x-nf-request-id`, `cache-status`), security grade, and live `/robots.txt`, `/sitemap.xml`, and `/llms.txt` discovery status.
+4. **Error Doctor (`netlify-diagnostics.js`)**: Deterministically diagnoses 18 Netlify build, deploy, SPA 404, timeout, ESM/CJS, Blobs, AI Gateway, Secrets Scanner, CORS, OOM, SSL/CAA, and Database error signatures with copyable fixes and official doc links.
+5. **2026 Platform Scaffolder (`netlify-scaffolder.js`)**: Generates downloadable JS & TS starter files for 10 current Netlify primitives (Functions v2, Background, Scheduled Cron, Edge, Netlify Server SSE, Blobs, Database, AI Gateway, Async Workloads, and Forms).
+6. **CLI & 2026 Platform Forge**: Builds copy-ready commands for `dev`, `deploy`, `agents:create`, `database`, `create`, `functions:invoke`, `env:set`, `blobs:list`, `login --request`, `init`, plus **MCP + Skills** setup and a live **Netlify Image CDN (`/.netlify/images`)** URL builder.
 
-### 3. Local Repository CLI Auditor (`scripts/cove-audit.mjs`)
-Audit any local Netlify repository from your terminal or CI pipeline:
-
-```bash
-# Audit current repo (human-readable report)
-npm run audit
-
-# Audit any repo with custom redirect/header paths and JSON output
-node scripts/cove-audit.mjs ../my-site --test-path /api/users --headers-path / --json
-
-# Apply safe deterministic fixes to netlify.toml
-node scripts/cove-audit.mjs . --fix
-```
+### 3. Local CLI Auditor, 8-Tool Cove MCP Server & AX Discovery
+- **Repo Auditor CLI** (auto-detects framework from `package.json`, supports PR Markdown, error diagnosis & live URL checks):
+  ```bash
+  npm run audit
+  node scripts/cove-audit.mjs . --format markdown
+  node scripts/cove-audit.mjs --diagnose "Task timed out after 10 seconds"
+  node scripts/cove-audit.mjs --check-url https://cove-netlify-bot.netlify.app/
+  ```
+- **Cove MCP Server (stdio JSON-RPC 2.0)** — 8 tools + 2 live knowledge resources (`cove://knowledge/netlify-ai.md`, `cove://knowledge/index.json`):
+  ```bash
+  npm run mcp
+  ```
+- **AX Machine-Readable Discovery**: [`/llms.txt`](https://cove-netlify-bot.netlify.app/llms.txt), [`/.well-known/agent.json`](https://cove-netlify-bot.netlify.app/.well-known/agent.json), and [`/netlify-ai.md`](https://cove-netlify-bot.netlify.app/netlify-ai.md).
 
 ---
 
@@ -127,10 +129,11 @@ COVE_LOCAL_AGENTS=1 npm run dev
 | `POST /api/tools/lint-toml` | Public | Parse, score, lint, and optionally auto-fix (`fix: true`) a `netlify.toml` |
 | `POST /api/tools/simulate-redirects` | Public | Evaluate `_redirects` / TOML rules with trace & optional conversion |
 | `POST /api/tools/inspect-headers` | Public | Evaluate effective response headers and security grade for a path |
+| `POST /api/tools/check-url` | Public | SSRF-hardened read-only HTTPS probe returning live headers & Netlify Edge CDN telemetry |
 | `GET /netlify-ai.md` | Public | Shareable Markdown guide of verified CLI claims & source-backed notes |
-| `GET/POST /api/netlify/*` | Public | Read-only Netlify account linking (CLI ticket, Web OAuth, PAT) |
-| `POST /api/knowledge/refresh` | Localhost only | Re-fetch all 14 official Netlify sources into `knowledge/cache/` |
-| `POST /api/research` | Localhost only | Refresh sources, run read-only CLI checks, and rebuild `knowledge/netlify-ai.md` |
+| `GET/POST /api/netlify/*` | Public | Read-only Netlify account linking (CLI ticket, Web OAuth, PAT) & `/sites/:id/deploys` |
+| `POST /api/knowledge/refresh` | Localhost only | Re-fetch all 23 official Netlify sources into `knowledge/cache/` |
+| `POST /api/research` | Localhost only | Refresh sources, run 14 read-only CLI checks, and rebuild `knowledge/netlify-ai.md` |
 
 See **[docs/API.md](docs/API.md)** for full request/response schemas and `curl` examples.
 
@@ -146,6 +149,8 @@ See **[docs/API.md](docs/API.md)** for full request/response schemas and `curl` 
 | `NETLIFY_OAUTH_REDIRECT_URI` | `<origin>/api/netlify/oauth/callback` | Prod / Dev | Exact OAuth callback URI registered on `app.netlify.com` |
 | `NETLIFY_CLI_OAUTH_CLIENT_ID` | *(from local CLI)* | Prod / Dev | Enables Option 1 CLI login-ticket flow on serverless deployments |
 | `COVE_SESSION_SECRET` | *(fallback)* | Prod / Dev (secret) | Dedicated secret for HMAC OAuth state & AES-256-GCM session cookies |
+| `COVE_ENABLE_AI_GATEWAY` | `0` | Prod / Dev | Set `1` to opt in to Netlify's auto-injected AI Gateway provider (default off to avoid surprise credit burn) |
+| `COVE_AI_GATEWAY_MODEL` | *(auto)* | Prod / Dev | Optional model override when `COVE_ENABLE_AI_GATEWAY=1` |
 | `COVE_LOCAL_AGENTS` | `0` | **Localhost only** | Set `1` only on local `npm run dev` to enable local host CLIs (never in prod) |
 | `COVE_PROVIDER` | `agy` (local) | Local / Prod | Optional default provider ID override |
 | `COVE_OPENROUTER_MODEL` / `COVE_OPENAI_MODEL` / `COVE_ANTHROPIC_MODEL` / `COVE_GEMINI_MODEL` / `COVE_XAI_MODEL` | See `cloud-providers.js` | Prod / Dev | Override default model ID per cloud provider |

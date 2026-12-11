@@ -4,8 +4,8 @@
  */
 const CONVO_KEY = "cove-conversations-v1";
 const CONVO_TAGS = [
-  "Deploys", "Functions", "Server", "Redirects", "Forms",
-  "Blobs", "DNS/Domains", "CLI", "Billing", "Debugging",
+  "Deploys", "Functions", "Server", "AI & Agents", "Database",
+  "Redirects", "Forms", "Blobs", "DNS/Domains", "CLI", "Billing", "Debugging",
 ];
 
 const convoState = {
@@ -206,10 +206,18 @@ function escapeText(value) {
 
 function setTabs(which) {
   const chat = document.getElementById("tab-chat");
+  const keyFree = document.getElementById("tab-keyfree");
   const conv = document.getElementById("tab-conversations");
+  const isKeyFree = localStorage.getItem("cove-keyfree") === "1";
   if (chat) {
-    chat.classList.toggle("is-active", which === "chat");
-    chat.setAttribute("aria-selected", which === "chat" ? "true" : "false");
+    const on = which === "chat" && !isKeyFree;
+    chat.classList.toggle("is-active", on);
+    chat.setAttribute("aria-selected", String(on));
+  }
+  if (keyFree) {
+    const on = which === "chat" && isKeyFree;
+    keyFree.classList.toggle("is-active", on);
+    keyFree.setAttribute("aria-selected", String(on));
   }
   if (conv) {
     conv.classList.toggle("is-active", which === "conversations");
@@ -274,6 +282,41 @@ function exportAll() {
   download(`cove-conversations.json`, JSON.stringify({ exportedAt: nowIso(), items: convoState.items }, null, 2));
 }
 
+async function importFromFile(file) {
+  if (!file) return;
+  try {
+    const raw = JSON.parse(await file.text());
+    const incoming = Array.isArray(raw?.items) ? raw.items : Array.isArray(raw) ? raw : [];
+    const existingIds = new Set(convoState.items.map((c) => c.id));
+    let added = 0;
+    for (const item of incoming) {
+      if (!item || !Array.isArray(item.messages)) continue;
+      const id = item.id && !existingIds.has(item.id) ? String(item.id) : uid();
+      existingIds.add(id);
+      convoState.items.push({
+        id,
+        title: String(item.title || "Imported conversation").slice(0, 80),
+        createdAt: item.createdAt || nowIso(),
+        updatedAt: item.updatedAt || nowIso(),
+        messages: item.messages.map((m) => ({
+          role: m.role === "assistant" ? "assistant" : "user",
+          content: String(m.content || ""),
+        })),
+        tags: Array.isArray(item.tags) ? item.tags.filter((t) => CONVO_TAGS.includes(t)) : [],
+        tagSource: item.tagSource || "imported",
+      });
+      added += 1;
+    }
+    convoState.items.sort((a, b) => Date.parse(b.updatedAt || 0) - Date.parse(a.updatedAt || 0));
+    persistStore();
+    renderTagFilters();
+    renderConversationList();
+    window.CoveToast?.(added ? `Imported ${added} conversation${added === 1 ? "" : "s"}.` : "No new conversations found in JSON file.");
+  } catch {
+    window.CoveToast?.("Could not parse JSON file — export from Cove first.");
+  }
+}
+
 function bindDrawer() {
   document.getElementById("open-conversations")?.addEventListener("click", openDrawer);
   document.getElementById("tab-conversations")?.addEventListener("click", openDrawer);
@@ -286,6 +329,11 @@ function bindDrawer() {
   });
   document.getElementById("export-conversation")?.addEventListener("click", exportCurrent);
   document.getElementById("export-all-conversations")?.addEventListener("click", exportAll);
+  document.getElementById("import-conversations")?.addEventListener("change", async (e) => {
+    const file = e.target.files?.[0];
+    if (file) await importFromFile(file);
+    e.target.value = "";
+  });
   document.getElementById("conversation-search")?.addEventListener("input", (e) => {
     convoState.query = e.target.value || "";
     renderConversationList();

@@ -101,12 +101,24 @@
         const url = site.url
           ? `<a href="${escapeHtml(site.url)}" rel="noopener" target="_blank">${escapeHtml(site.url.replace(/^https?:\/\//, ""))}</a>`
           : "";
-        return `<li class="site-row">
-          <div>
-            <strong>${escapeHtml(site.name)}</strong>
-            <div class="site-meta">${url}</div>
+        const buildHint = [site.build?.publish ? `publish: ${site.build.publish}` : "", site.deploy?.branch ? `branch: ${site.deploy.branch}` : ""]
+          .filter(Boolean)
+          .join(" · ");
+        return `<li class="site-row-wrap" data-site-id="${escapeHtml(site.id)}">
+          <div class="site-row">
+            <div>
+              <strong>${escapeHtml(site.name)}</strong>
+              <div class="site-meta">${url}${buildHint ? ` <span>· ${escapeHtml(buildHint)}</span>` : ""}</div>
+            </div>
+            <span class="deploy-pill" data-state="${escapeHtml(state)}">${escapeHtml(state)}${when ? ` · ${escapeHtml(when)}` : ""}</span>
           </div>
-          <span class="deploy-pill" data-state="${escapeHtml(state)}">${escapeHtml(state)}${when ? ` · ${escapeHtml(when)}` : ""}</span>
+          <div class="site-actions">
+            <button type="button" class="site-action-btn" data-site-deploys="${escapeHtml(site.id)}">Recent deploys</button>
+            <button type="button" class="site-action-btn" data-site-studio="${escapeHtml(site.id)}">Load in Studio</button>
+            ${site.url ? `<button type="button" class="site-action-btn" data-site-probe="${escapeHtml(site.url)}">Probe headers</button>` : ""}
+            <button type="button" class="site-action-btn" data-site-ask="${escapeHtml(site.name)}">Ask Cove</button>
+          </div>
+          <div class="site-deploys-box" id="deploys-${escapeHtml(site.id)}" hidden></div>
         </li>`;
       })
       .join("")}</ol>`;
@@ -269,6 +281,58 @@ netlify login --request "Cove read-only site access" --json</code></pre>
       } catch (err) {
         showError(err.message);
       }
+    }
+    const deploysBtn = e.target.closest("[data-site-deploys]");
+    if (deploysBtn) {
+      const siteId = deploysBtn.dataset.siteDeploys;
+      const box = document.getElementById(`deploys-${siteId}`);
+      if (box) {
+        if (!box.hidden && box.dataset.loaded === "1") {
+          box.hidden = true;
+          return;
+        }
+        box.hidden = false;
+        box.innerHTML = `<p class="site-meta">Loading recent deploys…</p>`;
+        try {
+          const data = await api(`/api/netlify/sites/${encodeURIComponent(siteId)}/deploys`);
+          const rows = (data.deploys || []).map((d) => {
+            const sha = d.commitRef ? ` · ${d.commitRef}` : "";
+            const dur = d.deployTime != null ? ` · ${d.deployTime}s` : "";
+            const errMsg = d.errorMessage ? `<div class="deploy-err">${escapeHtml(d.errorMessage)}</div>` : "";
+            return `<div class="deploy-item">
+              <span class="deploy-pill" data-state="${escapeHtml(d.state)}">${escapeHtml(d.state)}</span>
+              <span>${escapeHtml(d.context || "deploy")} (${escapeHtml(d.branch || "main")}${escapeHtml(sha)}${escapeHtml(dur)})</span>
+              ${errMsg}
+            </div>`;
+          }).join("");
+          box.innerHTML = rows || `<p class="site-meta">No deploys returned.</p>`;
+          box.dataset.loaded = "1";
+        } catch (err) {
+          box.innerHTML = `<p class="account-error">${escapeHtml(err.message)}</p>`;
+        }
+      }
+      return;
+    }
+    const studioBtn = e.target.closest("[data-site-studio]");
+    if (studioBtn) {
+      const site = (latest?.sites || []).find((s) => s.id === studioBtn.dataset.siteStudio);
+      if (site) {
+        closeDrawer();
+        window.CoveWorkbench?.loadSiteBuildSettings?.(site);
+      }
+      return;
+    }
+    const probeBtn = e.target.closest("[data-site-probe]");
+    if (probeBtn) {
+      closeDrawer();
+      window.CoveWorkbench?.probeHeadersUrl?.(probeBtn.dataset.siteProbe);
+      return;
+    }
+    const askBtn = e.target.closest("[data-site-ask]");
+    if (askBtn) {
+      closeDrawer();
+      window.CoveAsk?.(`Review the current deploy status and setup for my linked Netlify site \`${askBtn.dataset.siteAsk}\`.`);
+      return;
     }
     if (e.target.closest("#disconnect-netlify")) {
       stopPoll();

@@ -316,18 +316,48 @@ function sanitizeUser(user) {
 
 function sanitizeSite(site) {
   const deploy = site?.published_deploy || {};
+  const build = site?.build_settings || {};
   return {
     id: site.id,
     name: site.name,
     url: site.ssl_url || site.url || null,
+    customDomain: site.custom_domain || null,
+    domainAliases: Array.isArray(site.domain_aliases) ? site.domain_aliases.slice(0, 6) : [],
     adminUrl: site.admin_url || null,
     accountName: site.account_name || site.account_slug || null,
+    build: {
+      command: build.cmd || null,
+      publish: build.dir || null,
+      functionsDir: build.functions_dir || null,
+      branch: build.repo_branch || null,
+      repoUrl: build.repo_url || null,
+    },
     deploy: {
+      id: deploy.id || null,
       state: deploy.state || null,
       context: deploy.context || null,
       publishedAt: deploy.published_at || deploy.created_at || null,
       branch: deploy.branch || null,
+      commitRef: deploy.commit_ref ? String(deploy.commit_ref).slice(0, 12) : null,
+      deployTime: Number.isFinite(deploy.deploy_time) ? deploy.deploy_time : null,
+      errorMessage: deploy.error_message ? String(deploy.error_message).slice(0, 200) : null,
     },
+  };
+}
+
+function sanitizeDeploy(d) {
+  return {
+    id: d?.id || null,
+    state: d?.state || "unknown",
+    context: d?.context || null,
+    branch: d?.branch || null,
+    title: d?.title ? String(d.title).slice(0, 140) : null,
+    commitRef: d?.commit_ref ? String(d.commit_ref).slice(0, 12) : null,
+    deployTime: Number.isFinite(d?.deploy_time) ? d.deploy_time : null,
+    errorMessage: d?.error_message ? String(d.error_message).slice(0, 240) : null,
+    sslUrl: d?.deploy_ssl_url || d?.ssl_url || d?.url || null,
+    createdAt: d?.created_at || null,
+    publishedAt: d?.published_at || null,
   };
 }
 
@@ -411,9 +441,12 @@ export function accountContextText(sessionId) {
   const who = [link.user.name, link.user.email].filter(Boolean).join(" · ") || "linked account";
   const lines = (link.sites || []).slice(0, 12).map((site) => {
     const state = site.deploy?.state ? `, last deploy ${site.deploy.state}` : "";
+    const branch = site.deploy?.branch ? ` (${site.deploy.branch})` : "";
     const when = site.deploy?.publishedAt ? ` at ${site.deploy.publishedAt}` : "";
     const url = site.url ? ` (${site.url})` : "";
-    return `- ${site.name}${url}${state}${when}`;
+    const domain = site.customDomain ? `, custom domain ${site.customDomain}` : "";
+    const pub = site.build?.publish ? `, publish=${site.build.publish}` : "";
+    return `- ${site.name}${url}${domain}${pub}${state}${branch}${when}`;
   });
   return `The visitor linked a Netlify account (read-only) as ${who}. Use this to answer questions about their sites and deploy status. Do not claim you can change, deploy, or delete anything. Do not reveal the access token; you do not have it.
 
@@ -451,6 +484,21 @@ export async function handleNetlifyAccount(req) {
     const link = await refreshSites(sessionId, url.searchParams.get("refresh") === "1");
     if (!link) return json({ ok: false, error: "No Netlify account is linked in this session.", linked: false }, 401);
     return json({ ok: true, ...publicLink(link) });
+  }
+
+  const deploysMatch = pathname.match(/^\/api\/netlify\/sites\/([a-zA-Z0-9_-]{1,80})\/deploys$/);
+  if (deploysMatch && req.method === "GET") {
+    await ensureAccountLoaded(req, sessionId);
+    const link = store.links[sessionId];
+    if (!link?.token) return json({ ok: false, error: "No Netlify account is linked in this session.", linked: false }, 401);
+    const siteId = deploysMatch[1];
+    try {
+      const rawDeploys = await netlifyFetch(`/sites/${encodeURIComponent(siteId)}/deploys?per_page=8`, { token: link.token });
+      const deploys = (Array.isArray(rawDeploys) ? rawDeploys : []).slice(0, 8).map(sanitizeDeploy);
+      return json({ ok: true, siteId, deploys });
+    } catch (err) {
+      return json({ ok: false, error: err.message || "Could not fetch deploys for this site." }, err.status || 502);
+    }
   }
 
   if (pathname === "/api/netlify/cli/request" && req.method === "POST") {

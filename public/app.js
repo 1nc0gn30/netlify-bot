@@ -13,7 +13,26 @@ const state = {
   busy: false,
   abortController: null,
   slashIndex: 0,
+  keyFreeMode: localStorage.getItem("cove-keyfree") === "1",
+  promptHistory: [],
+  historyIdx: -1,
+  promptDraft: "",
 };
+
+let toastTimer = 0;
+function showToast(message) {
+  const el = document.getElementById("cove-toast");
+  if (!el || !message) return;
+  el.textContent = message;
+  el.hidden = false;
+  el.classList.add("is-visible");
+  window.clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(() => {
+    el.classList.remove("is-visible");
+    window.setTimeout(() => { el.hidden = true; }, 220);
+  }, 2600);
+}
+window.CoveToast = showToast;
 
 const els = {
   transcript: document.getElementById("transcript"),
@@ -274,7 +293,13 @@ async function loadStatus() {
         ? status.provider.label
         : status.provider.reason || "unavailable";
     }
-    els.statusCli.textContent = status.cli.raw || status.cli.version || "unknown";
+    els.statusCli.textContent = status.cli.raw || status.cli.version || (status.localAgents ? "not detected" : "Browser Workbench ready");
+    const liveNote = document.getElementById("live-note");
+    if (liveNote) {
+      if (status.localAgents) liveNote.textContent = "Local CLI agents enabled on this machine.";
+      else if (status.netlifyRuntime?.aiGatewayEnabled) liveNote.textContent = "Powered by Netlify AI Gateway.";
+      else liveNote.textContent = "BYOK / OpenRouter PKCE · /docs works key-free.";
+    }
     const k = status.knowledge;
     els.statusKnowledge.textContent = k.refreshedAt
       ? `${k.okCount} sources · ${formatTime(k.refreshedAt)}`
@@ -367,7 +392,108 @@ async function readErrorMessage(res) {
   return `Chat failed (${res.status})`;
 }
 
+/* ---- Key-Free Grounded Docs & Error Diagnostics Mode ---- */
+const tabChatBtn = document.getElementById("tab-chat");
+const tabKeyFreeBtn = document.getElementById("tab-keyfree");
+
+function setKeyFreeMode(on, { announce = false } = {}) {
+  state.keyFreeMode = Boolean(on);
+  localStorage.setItem("cove-keyfree", state.keyFreeMode ? "1" : "0");
+  tabChatBtn?.classList.toggle("is-active", !state.keyFreeMode);
+  tabChatBtn?.setAttribute("aria-selected", String(!state.keyFreeMode));
+  tabKeyFreeBtn?.classList.toggle("is-active", state.keyFreeMode);
+  tabKeyFreeBtn?.setAttribute("aria-selected", String(state.keyFreeMode));
+  if (els.prompt) {
+    els.prompt.placeholder = state.keyFreeMode
+      ? "Key-Free Mode: search 30 Netlify docs or paste an error…"
+      : "Ask about Netlify CLI, Server, or type /…";
+  }
+  if (announce) {
+    showToast(state.keyFreeMode ? "Key-Free Mode enabled — searches 30 docs & diagnoses errors offline." : "Switched to AI Chat mode.");
+    window.CoveMascot?.say?.(state.keyFreeMode ? "Key-Free Mode active — ask any Netlify topic or paste an error log." : "AI Chat mode active.");
+  }
+}
+
+tabChatBtn?.addEventListener("click", () => setKeyFreeMode(false, { announce: false }));
+tabKeyFreeBtn?.addEventListener("click", () => setKeyFreeMode(true, { announce: true }));
+setKeyFreeMode(state.keyFreeMode);
+
 /* ---- Slash Commands ---- */
+async function runDiagnoseInChat(errorText) {
+  const q = String(errorText || "").trim();
+  if (!q) {
+    window.CoveWorkbench?.openTool?.("diagnose");
+    document.getElementById("workbench")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    return;
+  }
+  document.querySelector(".chat-card")?.classList.add("is-chatting");
+  addBubble("user", `/diagnose ${q}`);
+  const bubble = addBubble("assistant", "Running Error Doctor…", { streaming: true });
+  setState("thinking", { speech: "Checking 18 deterministic Netlify failure signatures…" });
+  try {
+    const diag = window.CoveToolsEngine?.diagnoseNetlifyError
+      ? window.CoveToolsEngine.diagnoseNetlifyError(q)
+      : await api("/api/tools/diagnose", { method: "POST", body: JSON.stringify({ log: q }) });
+    if (!diag?.matched) {
+      bubble.body.innerHTML = renderMarkdown(`No exact static signature matched \`${q.slice(0, 80)}\`. Try \`/docs ${q.slice(0, 40)}\` or paste the full build error into the **Error Doctor** tab below.`);
+      setState("idle");
+      return;
+    }
+    const top = diag.matches[0];
+    const md = [
+      `### ${top.title} (${top.category})`,
+      `**Cause:** ${top.cause}`,
+      `**Fix:** ${top.fixSummary}`,
+      `\`\`\`${top.snippetLang || "text"}\n${top.snippet}\n\`\`\``,
+      `Official reference: [${top.category} docs](${top.docsUrl})`,
+    ].join("\n\n");
+    bubble.body.innerHTML = renderMarkdown(md);
+    setState("code", { speech: `Diagnosed: ${top.title} (key-free).` });
+  } catch (err) {
+    bubble.body.innerHTML = renderMarkdown(`Diagnostics hit a snag: ${err.message}`);
+    setState("error");
+  } finally {
+    bubble.body.classList.remove("streaming");
+    scrollTranscript();
+  }
+}
+
+async function runKeyFreeAnswer(question) {
+  const q = String(question || "").trim();
+  document.querySelector(".chat-card")?.classList.add("is-chatting");
+  addBubble("user", q);
+  const bubble = addBubble("assistant", "Searching 30 official docs & error signatures…", { streaming: true });
+  setState("thinking", { speech: "Synthesizing key-free grounded answer…" });
+  try {
+    const diag = window.CoveToolsEngine?.diagnoseNetlifyError?.(q);
+    const data = await api(`/api/knowledge?q=${encodeURIComponent(q)}&limit=4`);
+    const parts = [];
+    if (diag?.matched) {
+      const top = diag.matches[0];
+      parts.push(`### Error Diagnosis: ${top.title}`, `**Cause:** ${top.cause}`, `**Fix:** ${top.fixSummary}`, `\`\`\`${top.snippetLang || "text"}\n${top.snippet}\n\`\`\``);
+    }
+    const matches = data?.matches || [];
+    if (matches.length) {
+      parts.push(`### Grounded 2026 Netlify Docs (${matches.length} matches)`);
+      for (const m of matches) {
+        parts.push(`- **${m.title}** (${m.kind === "verified-claim" ? "CLI verified" : "Official doc"}): ${m.snippet}${/^https?:\/\//.test(m.url) ? ` — [source](${m.url})` : ""}`);
+      }
+    }
+    if (!parts.length) {
+      parts.push("No static error signature or cached doc excerpts matched that exact phrase. Try keywords like `ai gateway`, `redirects`, `database`, `blobs`, `functions`, or configure an AI provider in Account → AI providers.");
+    }
+    bubble.body.innerHTML = renderMarkdown(parts.join("\n\n"));
+    renderFollowups(parts.join("\n"));
+    setState(diag?.matched ? "code" : "success", { speech: "Key-Free grounded answer ready." });
+  } catch (err) {
+    bubble.body.innerHTML = renderMarkdown(`Could not load grounded docs: ${err.message}`);
+    setState("error");
+  } finally {
+    bubble.body.classList.remove("streaming");
+    scrollTranscript();
+  }
+}
+
 async function runDocsSearchInChat(query) {
   const q = String(query || "").trim();
   if (!q) {
@@ -403,12 +529,15 @@ async function runDocsSearchInChat(query) {
 }
 
 const SLASH_COMMANDS = [
-  { cmd: "/docs", desc: "Search grounded Netlify docs in chat (no API key needed)", run: (arg) => runDocsSearchInChat(arg) },
+  { cmd: "/docs", desc: "Search 30 grounded Netlify docs in chat (key-free)", run: (arg) => runDocsSearchInChat(arg) },
+  { cmd: "/diagnose", desc: "Diagnose a Netlify build/deploy/function error (key-free)", run: (arg) => runDiagnoseInChat(arg) },
   { cmd: "/toml", desc: "Open netlify.toml Studio, Linter & Auto-Fixer", run: () => { window.CoveWorkbench?.openTool?.("toml"); document.getElementById("workbench")?.scrollIntoView({ behavior: "smooth" }); } },
-  { cmd: "/redirects", desc: "Open Redirect & Rewrite Simulator + TOML Transpiler", run: () => { window.CoveWorkbench?.openTool?.("redirects"); document.getElementById("workbench")?.scrollIntoView({ behavior: "smooth" }); } },
-  { cmd: "/headers", desc: "Open Headers & Security Grade Inspector", run: () => { window.CoveWorkbench?.openTool?.("headers"); document.getElementById("workbench")?.scrollIntoView({ behavior: "smooth" }); } },
-  { cmd: "/cli", desc: "Open Netlify CLI Command Forge", run: () => { window.CoveWorkbench?.openTool?.("cli"); document.getElementById("workbench")?.scrollIntoView({ behavior: "smooth" }); } },
-  { cmd: "/providers", desc: "Configure AI provider (OpenRouter PKCE or BYOK)", run: () => { window.CoveAccount?.showAccountTab?.("providers"); window.CoveAccount?.openDrawer?.(); } },
+  { cmd: "/redirects", desc: "Open Redirect Simulator, Batch Matrix & TOML Transpiler", run: () => { window.CoveWorkbench?.openTool?.("redirects"); document.getElementById("workbench")?.scrollIntoView({ behavior: "smooth" }); } },
+  { cmd: "/headers", desc: "Open Headers Inspector, Edge Cache Builder & Live Probe", run: () => { window.CoveWorkbench?.openTool?.("headers"); document.getElementById("workbench")?.scrollIntoView({ behavior: "smooth" }); } },
+  { cmd: "/env", desc: "Open 100% local .env & Secrets Scanner Auditor", run: () => { window.CoveWorkbench?.openTool?.("env"); document.getElementById("workbench")?.scrollIntoView({ behavior: "smooth" }); } },
+  { cmd: "/scaffold", desc: "Open 2026 Netlify Platform Code Scaffolder (10 templates)", run: () => { window.CoveWorkbench?.openTool?.("scaffold"); document.getElementById("workbench")?.scrollIntoView({ behavior: "smooth" }); } },
+  { cmd: "/cli", desc: "Open Netlify CLI & 2026 Platform Forge", run: () => { window.CoveWorkbench?.openTool?.("cli"); document.getElementById("workbench")?.scrollIntoView({ behavior: "smooth" }); } },
+  { cmd: "/providers", desc: "Configure AI provider (OpenRouter PKCE, BYOK or AI Gateway)", run: () => { window.CoveAccount?.showAccountTab?.("providers"); window.CoveAccount?.openDrawer?.(); } },
   { cmd: "/status", desc: "Print live Cove telemetry in chat", run: () => {
     const p = els.statusProvider?.textContent || "unknown";
     const c = els.statusCli?.textContent || "unknown";
@@ -481,7 +610,20 @@ function autoGrowPrompt() {
 async function sendQuestion(text) {
   const content = String(text || "").trim();
   if (!content || state.busy) return;
+  if (state.promptHistory[state.promptHistory.length - 1] !== content) {
+    state.promptHistory.push(content);
+    if (state.promptHistory.length > 30) state.promptHistory.shift();
+  }
+  state.historyIdx = -1;
+  state.promptDraft = "";
   if (content.startsWith("/") && runSlashCommand(content)) return;
+  if (state.keyFreeMode) {
+    els.prompt.value = "";
+    autoGrowPrompt();
+    closeSlashMenu();
+    await runKeyFreeAnswer(content);
+    return;
+  }
 
   els.prompt.value = "";
   autoGrowPrompt();
@@ -627,18 +769,96 @@ els.prompt.addEventListener("keydown", (e) => {
       return;
     }
   }
+  if (e.key === "ArrowUp" && state.promptHistory.length) {
+    const atTop = els.prompt.selectionStart === 0 && els.prompt.selectionEnd === 0;
+    if (!els.prompt.value || atTop) {
+      e.preventDefault();
+      if (state.historyIdx === -1) {
+        state.promptDraft = els.prompt.value;
+        state.historyIdx = state.promptHistory.length - 1;
+      } else if (state.historyIdx > 0) {
+        state.historyIdx -= 1;
+      }
+      els.prompt.value = state.promptHistory[state.historyIdx] || "";
+      autoGrowPrompt();
+      return;
+    }
+  }
+  if (e.key === "ArrowDown" && state.historyIdx !== -1) {
+    const atEnd = els.prompt.selectionStart === els.prompt.value.length;
+    if (atEnd) {
+      e.preventDefault();
+      if (state.historyIdx < state.promptHistory.length - 1) {
+        state.historyIdx += 1;
+        els.prompt.value = state.promptHistory[state.historyIdx] || "";
+      } else {
+        state.historyIdx = -1;
+        els.prompt.value = state.promptDraft || "";
+      }
+      autoGrowPrompt();
+      return;
+    }
+  }
   if (e.key === "Enter" && !e.shiftKey) {
     e.preventDefault();
     els.composer.requestSubmit();
   }
 });
 
+/* Keyboard Shortcuts Modal & Global Shortcuts */
+const shortcutsModal = document.getElementById("shortcuts-modal");
+const shortcutsTrigger = document.getElementById("open-shortcuts");
+const shortcutsClose = document.getElementById("close-shortcuts");
+const sharedBackdrop = document.getElementById("drawer-backdrop");
+let lastShortcutOpener = null;
+
+function openShortcutsModal() {
+  if (!shortcutsModal) return;
+  lastShortcutOpener = document.activeElement;
+  shortcutsModal.hidden = false;
+  if (sharedBackdrop) sharedBackdrop.hidden = false;
+  shortcutsClose?.focus();
+}
+
+function closeShortcutsModal() {
+  if (!shortcutsModal || shortcutsModal.hidden) return;
+  shortcutsModal.hidden = true;
+  const anyDrawerOpen =
+    !document.getElementById("account-drawer")?.hidden ||
+    !document.getElementById("conversations-drawer")?.hidden;
+  if (sharedBackdrop && !anyDrawerOpen) sharedBackdrop.hidden = true;
+  if (lastShortcutOpener && typeof lastShortcutOpener.focus === "function") {
+    lastShortcutOpener.focus();
+  }
+}
+
+shortcutsTrigger?.addEventListener("click", () => {
+  if (shortcutsModal?.hidden) openShortcutsModal();
+  else closeShortcutsModal();
+});
+shortcutsClose?.addEventListener("click", closeShortcutsModal);
+sharedBackdrop?.addEventListener("click", closeShortcutsModal);
+
 document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") {
+    closeShortcutsModal();
+    closeSlashMenu();
+    return;
+  }
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
     e.preventDefault();
+    closeShortcutsModal();
     els.prompt?.focus();
     state.slashIndex = 0;
     renderSlashMenu("/");
+    return;
+  }
+  const tag = (e.target?.tagName || "").toLowerCase();
+  const editable = tag === "input" || tag === "textarea" || tag === "select" || e.target?.isContentEditable;
+  if (!editable && e.key === "?" && !e.metaKey && !e.ctrlKey && !e.altKey) {
+    e.preventDefault();
+    if (shortcutsModal?.hidden) openShortcutsModal();
+    else closeShortcutsModal();
   }
 });
 

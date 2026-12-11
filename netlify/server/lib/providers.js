@@ -9,6 +9,7 @@ export { ProviderError } from "./provider-error.js";
 import { AgyProvider } from "./agy.js";
 import { detectLocalClis, createLocalCliProvider } from "./local-clis.js";
 import { CLOUD_CATALOG, createCloudProvider } from "./cloud-providers.js";
+import { NetlifyAiGatewayProvider, detectNetlifyRuntime } from "./ai-gateway.js";
 import { probeBridge } from "./signal-bridge.js";
 import { isLocalProviderId, localAgentsOptedIn } from "./local-access.js";
 
@@ -57,6 +58,7 @@ export function listProviders({ localAccess = false } = {}) {
 }
 
 registerProvider(new AgyProvider());
+registerProvider(new NetlifyAiGatewayProvider());
 registerProvider(new EchoProvider());
 for (const entry of CLOUD_CATALOG) registerProvider(createCloudProvider(entry));
 for (const id of ["agy", "hermes", "muse", "grok"]) {
@@ -82,6 +84,7 @@ export async function providerCatalog({ localAccess = false } = {}) {
         url: null,
         reason: "Local agents and the Signal Bridge are only available when Cove is used on this machine.",
       };
+  const runtime = detectNetlifyRuntime();
   const envDefault = process.env.COVE_PROVIDER;
   let defaultId = null;
   if (allowLocal) {
@@ -89,11 +92,25 @@ export async function providerCatalog({ localAccess = false } = {}) {
     defaultId = envOk ? envDefault : (local.some((item) => item.id === "agy") ? "agy" : (local[0]?.id || null));
   } else if (envDefault && !isLocalProviderId(envDefault)) {
     defaultId = envDefault;
+  } else if (runtime.aiGatewayEnabled) {
+    defaultId = "netlify-ai-gateway";
   }
+  const gatewayProviders = runtime.aiGatewayEnabled
+    ? [{
+        id: "netlify-ai-gateway",
+        label: `Netlify AI Gateway (${runtime.aiGatewayBackend})`,
+        auth: "platform",
+        authLabel: "Enabled by this site operator via Netlify AI Gateway — zero visitor API key required.",
+        docs: "https://docs.netlify.com/build/ai-gateway/overview/",
+        kind: "gateway",
+      }]
+    : [];
   return {
     ok: true,
     defaultId,
     localAgents: allowLocal,
+    netlifyRuntime: runtime,
+    gateway: gatewayProviders,
     signalBridge: allowLocal
       ? {
           ok: !!bridge.ok,

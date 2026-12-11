@@ -23,7 +23,7 @@ Cove exports one shared Web-Standard `Request -> Response` router in [`netlify/s
 Files: [`netlify/server/lib/knowledge.js`](../netlify/server/lib/knowledge.js), [`netlify/server/lib/research.js`](../netlify/server/lib/research.js), [`netlify/server/lib/cli-test.js`](../netlify/server/lib/cli-test.js), [`netlify/server/lib/paths.js`](../netlify/server/lib/paths.js).
 
 ### Source Refresh & Storage
-- Fetches 14 official Netlify documentation endpoints (`netlify.ai`, `docs.netlify.com/llms.txt`, Server, Functions, Edge Functions, Blobs, Forms, Redirects, CLI, Preview Servers, `netlify dev` CLI docs).
+- Fetches **23 official 2026 Netlify documentation endpoints** (`netlify.ai`, `docs.netlify.com/llms.txt`, AI Gateway, Agent Runners, Agent Setup/MCP/Skills, Netlify Server, Functions, Edge Functions, Async Workloads, Netlify Database, Blobs, Image CDN, Caching & Cache API, Forms, Redirects, CLI, Preview Servers, `netlify dev` CLI docs).
 - Strips HTML scripts/styles when needed, caps each file at 40,000 characters, writes Markdown snapshots to `knowledge/cache/<id>.md`, and indexes fetch status in `knowledge/cache/index.json`.
 
 ### Query-Aware Context Ranking
@@ -50,6 +50,11 @@ A single zero-dependency ES module (`public/tools-engine.js`) serves three surfa
 | In-browser Workbench | `public/workbench.js` (`<script type="module">`) | 100% client-side, works offline |
 | Stateless HTTP Tooling API | `netlify/server/lib/netlify-tools.js` → `app.js` | Netlify Functions / Netlify Server |
 | Local & CI Repo Auditor | `scripts/cove-audit.mjs` (`npm run audit`) | Node.js 24+ CLI |
+| Stdio MCP Server | `scripts/cove-mcp-server.mjs` (`npm run mcp`) | JSON-RPC 2.0 MCP over stdio |
+
+### Live HTTPS Probe & Opt-In Netlify AI Gateway
+- **`netlify/server/lib/url-probe.js`** (`POST /api/tools/check-url`) allows read-only inspection of live `https://` headers and Netlify Edge CDN markers (`server: Netlify`, `x-nf-request-id`, `cache-status`). It blocks HTTP, non-443 ports, credentials, local/internal hostnames, and all loopback/RFC1918/link-local/CGNAT/IPv6-private IP ranges both syntactically and after DNS lookup.
+- **`netlify/server/lib/ai-gateway.js`** detects Netlify's auto-injected AI Gateway variables (`OPENAI_*`, `OPENROUTER_*`, `ANTHROPIC_*`, `GEMINI_*`, `NETLIFY_AI_GATEWAY_*`), surfaces runtime status in `/api/health` and `/api/status`, and remains fail-closed unless `COVE_ENABLE_AI_GATEWAY=1` is explicitly set by the site operator.
 
 Because `public/tools-engine.js` uses zero Node built-ins, `esbuild` bundles it into `netlify/functions/cove.js` automatically while browsers import it natively as an ES module.
 

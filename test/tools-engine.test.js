@@ -4,6 +4,7 @@ import { execFileSync } from "node:child_process";
 import { resolve } from "node:path";
 import {
   autoFixNetlifyToml,
+  buildImageCdnUrl,
   convertRedirectsToToml,
   convertTomlRedirectsToFile,
   generateNetlifyToml,
@@ -14,6 +15,9 @@ import {
 } from "../public/tools-engine.js";
 import { buildPromptKnowledge, searchKnowledge } from "../netlify/server/lib/knowledge.js";
 import { handleRequest } from "../netlify/server/lib/app.js";
+import { NetlifyAiGatewayProvider, detectNetlifyRuntime } from "../netlify/server/lib/ai-gateway.js";
+import { isPrivateIp, probeLiveUrl, validatePublicHttpsUrl } from "../netlify/server/lib/url-probe.js";
+import { dispatchMcpRequest } from "../scripts/cove-mcp-server.mjs";
 
 test("tools-engine: parseNetlifyToml and lintNetlifyToml score clean config as A+", () => {
   const raw = generateNetlifyToml({
@@ -239,3 +243,115 @@ test("CLI auditor: scripts/cove-audit.mjs --json audits this repository cleanly"
   assert.equal(parsed.errorCount, 0);
   assert.ok(parsed.toml.score >= 90);
 });
+
+test("Image CDN builder generates valid /.netlify/images URLs", () => {
+  const url = buildImageCdnUrl({ url: "/assets/hero.png", w: "800", fit: "cover", fm: "avif", q: "85" });
+  assert.match(url, /^\/\.netlify\/images\?/);
+  assert.match(url, /url=%2Fassets%2Fhero\.png/);
+  assert.match(url, /w=800/);
+  assert.match(url, /fm=avif/);
+  assert.match(url, /q=85/);
+});
+
+test("Netlify AI Gateway provider is fail-closed by default and activates only when COVE_ENABLE_AI_GATEWAY=1", async () => {
+  const prevEnable = process.env.COVE_ENABLE_AI_GATEWAY;
+  const prevKey = process.env.OPENAI_API_KEY;
+  const prevBase = process.env.OPENAI_BASE_URL;
+  delete process.env.COVE_ENABLE_AI_GATEWAY;
+  process.env.OPENAI_API_KEY = "nf_gw_test_placeholder";
+  process.env.OPENAI_BASE_URL = "https://ai-gateway.netlify.test/v1";
+  try {
+    const provider = new NetlifyAiGatewayProvider();
+    const offStatus = await provider.available();
+    assert.equal(offStatus.ok, false);
+    assert.equal(detectNetlifyRuntime().aiGatewayDetected, true);
+    assert.equal(detectNetlifyRuntime().aiGatewayEnabled, false);
+
+    process.env.COVE_ENABLE_AI_GATEWAY = "1";
+    const onStatus = await provider.available();
+    assert.equal(onStatus.ok, true);
+    assert.equal(onStatus.backend, "openai");
+    assert.equal(detectNetlifyRuntime().aiGatewayEnabled, true);
+  } finally {
+    if (prevEnable == null) delete process.env.COVE_ENABLE_AI_GATEWAY;
+    else process.env.COVE_ENABLE_AI_GATEWAY = prevEnable;
+    if (prevKey == null) delete process.env.OPENAI_API_KEY;
+    else process.env.OPENAI_API_KEY = prevKey;
+    if (prevBase == null) delete process.env.OPENAI_BASE_URL;
+    else process.env.OPENAI_BASE_URL = prevBase;
+  }
+});
+
+test("SSRF url-probe blocks private IPs, localhost, HTTP, and metadata endpoints, and grades mocked Netlify Edge headers", async () => {
+  assert.equal(isPrivateIp("127.0.0.1"), true);
+  assert.equal(isPrivateIp("169.254.169.254"), true);
+  assert.equal(isPrivateIp("10.0.0.5"), true);
+  assert.equal(isPrivateIp("192.168.1.1"), true);
+  assert.equal(isPrivateIp("100.64.0.1"), true);
+  assert.equal(isPrivateIp("::1"), true);
+  assert.equal(isPrivateIp("::ffff:127.0.0.1"), true);
+  assert.equal(isPrivateIp("93.184.216.34"), false);
+
+  for (const blocked of [
+    "http://example.com/",
+    "https://localhost/",
+    "https://127.0.0.1/",
+    "https://169.254.169.254/latest/meta-data/",
+    "https://internal.local/",
+    "https://example.com:8443/",
+  ]) {
+    await assert.rejects(() => validatePublicHttpsUrl(blocked), /blocked|only/i, `should reject ${blocked}`);
+  }
+
+  // DNS rebinding to loopback must be blocked
+  await assert.rejects(
+    () => validatePublicHttpsUrl("https://evil.example.com/", { lookupImpl: async () => [{ address: "127.0.0.1", family: 4 }] }),
+    /non-public|blocked/i,
+  );
+
+  // Mocked live Netlify Edge probe
+  const report = await probeLiveUrl("https://cove-netlify-bot.netlify.app/", {
+    lookupImpl: async () => [{ address: "75.2.60.5", family: 4 }],
+    fetchImpl: async () =>
+      new Response(null, {
+        status: 200,
+        headers: {
+          server: "Netlify",
+          "x-nf-request-id": "01TESTREQ",
+          "cache-status": '"Netlify Edge"; hit',
+          "x-frame-options": "SAMEORIGIN",
+          "x-content-type-options": "nosniff",
+          "referrer-policy": "strict-origin-when-cross-origin",
+          "permissions-policy": "camera=()",
+        },
+      }),
+  });
+  assert.equal(report.ok, true);
+  assert.equal(report.isNetlify, true);
+  assert.equal(report.netlifyEdge.requestId, "01TESTREQ");
+  assert.equal(report.grade, "A");
+});
+
+test("Cove MCP server dispatches initialize, tools/list, and tools/call cleanly", async () => {
+  const init = await dispatchMcpRequest({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2024-11-05" } });
+  assert.equal(init.result.serverInfo.name, "cove-netlify-tools");
+
+  const list = await dispatchMcpRequest({ jsonrpc: "2.0", id: 2, method: "tools/list" });
+  const names = list.result.tools.map((t) => t.name);
+  assert.ok(names.includes("cove_lint_toml"));
+  assert.ok(names.includes("cove_simulate_redirects"));
+  assert.ok(names.includes("cove_inspect_headers"));
+  assert.ok(names.includes("cove_search_knowledge"));
+  assert.ok(names.includes("cove_audit_repo"));
+
+  const call = await dispatchMcpRequest({
+    jsonrpc: "2.0",
+    id: 3,
+    method: "tools/call",
+    params: { name: "cove_lint_toml", arguments: { toml: '[build]\n  publish = "dist"\n', fix: true } },
+  });
+  const payload = JSON.parse(call.result.content[0].text);
+  assert.equal(payload.ok, true);
+  assert.ok(payload.autoFix.changes.some((c) => /headers/i.test(c)));
+});
+

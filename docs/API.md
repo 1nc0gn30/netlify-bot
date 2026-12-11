@@ -128,6 +128,33 @@ curl -s -X POST http://localhost:8971/api/tools/inspect-headers \
   }'
 ```
 
+### `POST /api/tools/diagnose`
+Deterministically diagnoses pasted Netlify build logs, deploy failures, HTTP errors, or function stack traces against 18 failure signatures.
+
+```bash
+curl -s -X POST http://localhost:8971/api/tools/diagnose \
+  -H 'content-type: application/json' \
+  -d '{"log":"Task timed out after 10.01 seconds"}'
+```
+
+### `GET /api/tools/scaffold` & `POST /api/tools/scaffold`
+Lists all 10 2026 Netlify scaffold templates (`GET`) or generates copy-ready JS/TS/HTML starter code (`POST`).
+
+```bash
+curl -s -X POST http://localhost:8971/api/tools/scaffold \
+  -H 'content-type: application/json' \
+  -d '{"template":"ai-gateway-fn","name":"ask","route":"/api/ask","lang":"ts"}'
+```
+
+### `POST /api/tools/check-url`
+Performs an SSRF-hardened read-only `HEAD` (with `GET` fallback) probe against a public `https://` URL on port 443. Blocks loopback, RFC1918, link-local (`169.254.169.254`), CGNAT, and IPv6 private addresses both syntactically and after DNS lookup. Pass `"checkDiscovery": true` to also check `/robots.txt`, `/sitemap.xml`, and `/llms.txt` on the validated origin.
+
+```bash
+curl -s -X POST http://localhost:8971/api/tools/check-url \
+  -H 'content-type: application/json' \
+  -d '{"url":"https://cove-netlify-bot.netlify.app/","checkDiscovery":true}'
+```
+
 ---
 
 ## Read-Only Netlify Account Linking (`/api/netlify/*`)
@@ -135,7 +162,8 @@ curl -s -X POST http://localhost:8971/api/tools/inspect-headers \
 | Endpoint | Method | Purpose |
 | --- | --- | --- |
 | `/api/netlify/status` | `GET` | Current link status, OAuth readiness, redirect URI, and cached sites |
-| `/api/netlify/sites?refresh=1` | `GET` | Force-refresh up to 20 sites and latest published deploy status |
+| `/api/netlify/sites?refresh=1` | `GET` | Force-refresh up to 20 sites, build settings, and latest published deploy status |
+| `/api/netlify/sites/:siteId/deploys` | `GET` | Fetch up to 8 recent deploys (state, branch, context, commit SHA, duration, error message) |
 | `/api/netlify/cli/request` | `POST` | Create a Netlify CLI OAuth ticket (`response_type=ticket`) |
 | `/api/netlify/cli/check?ticket=<id>` | `GET` | Poll ticket authorization and seal token into `cove_nf_link` cookie |
 | `/api/netlify/oauth/start` | `POST` | Begin Web OAuth 2.0 flow with HMAC-signed `state` |

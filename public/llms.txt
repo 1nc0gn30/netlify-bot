@@ -1,0 +1,38 @@
+# Cove — Community Netlify Bot & Workbench
+
+> Fan-made, open-source community guide and deterministic developer workbench for the Netlify platform and CLI. Not an official Netlify product and not affiliated with Netlify.
+> Engineered by Neal Frazier Tech (@1nc0gn30) • NullAI Platform (https://nullai.tech).
+
+## Primary Endpoints
+
+- Live App: https://cove-netlify-bot.netlify.app/
+- Shareable Verified Netlify Guide (30 official sources, 14 verified CLI claims): https://cove-netlify-bot.netlify.app/netlify-ai.md
+- Agent Capability Manifest: https://cove-netlify-bot.netlify.app/.well-known/agent.json
+- Grounded Knowledge Search API: https://cove-netlify-bot.netlify.app/api/knowledge?q=<topic>
+- Service Health & Netlify Runtime Telemetry: https://cove-netlify-bot.netlify.app/api/health
+- Source Repository: https://github.com/1nc0gn30/netlify-bot
+
+## Stateless Deterministic Tooling APIs (No API Key Required)
+
+- `POST /api/tools/lint-toml` — Parse, score (0-100), lint, and auto-fix (`fix: true`) any `netlify.toml`
+- `POST /api/tools/simulate-redirects` — Evaluate `_redirects` or `[[redirects]]` TOML rules (single path or batch `paths[]`, splats, params, query strings, Country/Language/Role conditions, static-file shadowing, bidirectional TOML converter)
+- `POST /api/tools/inspect-headers` — Merge `_headers` or `[[headers]]` blocks for any route path and grade security & caching
+- `POST /api/tools/diagnose` — Deterministically diagnose 18+ Netlify build/deploy/function/DNS/Blobs/AI Gateway error signatures
+- `GET/POST /api/tools/scaffold` — Generate copy-ready 2026 JS/TS starter code for Functions v2, Background/Scheduled Functions, Edge Functions, Netlify Server, Blobs, Database, AI Gateway, Async Workloads, and Forms
+- `POST /api/tools/check-url` — SSRF-hardened read-only HTTPS probe for live headers, Netlify Edge CDN detection, and optional `robots.txt` / `sitemap.xml` / `llms.txt` discovery checks
+
+## Local CLI & MCP Server Integration
+
+- Repo Auditor CLI: `node scripts/cove-audit.mjs [targetDir] [--format json|markdown] [--fix] [--diagnose <log>] [--check-url <https://...>]`
+- Cove MCP Server (stdio JSON-RPC 2.0): `node scripts/cove-mcp-server.mjs`
+  - Tools (8): `cove_lint_toml`, `cove_simulate_redirects`, `cove_inspect_headers`, `cove_diagnose_error`, `cove_scaffold_code`, `cove_check_live_url`, `cove_search_knowledge`, `cove_audit_repo`
+  - Resources (2): `cove://knowledge/netlify-ai.md`, `cove://knowledge/index.json`
+- Official Netlify MCP Server (for deploy/project mutations): `npx -y @netlify/mcp` or remote HTTP `https://mcp.netlify.com/mcp`
+- Official Netlify Agent Skills: `npx skills add netlify/context-and-tools --skill '*' --yes`
+
+## Trust & Security Invariants
+
+- 100% free and open access, zero paywalls.
+- Local host CLI agents (`agy`, Hermes, Muse, Grok) are fail-closed (`403`) on all public and tunneled hosts.
+- Visitors bring tab-only BYOK keys (`sessionStorage`), official OpenRouter PKCE OAuth, or opt-in Netlify AI Gateway (`COVE_ENABLE_AI_GATEWAY=1`).
+- Optional Netlify account linking is strictly read-only (`GET /user`, `GET /sites`, `GET /sites/:id/deploys`) using AES-256-GCM `HttpOnly` session cookies.

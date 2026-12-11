@@ -8,13 +8,26 @@ import { getCliVersion } from "./cli-test.js";
 import { keywordAnalyze, analyzePrompt, parseAnalyzeReply } from "./tags.js";
 import { handleNetlifyAccount, accountContextText, ensureAccountLoaded } from "./netlify-account.js";
 import { detectLocalClis } from "./local-clis.js";
+import { detectNetlifyRuntime } from "./ai-gateway.js";
+import { probeLiveUrl } from "./url-probe.js";
 import {
+  CACHE_PRESETS,
+  SCAFFOLD_TEMPLATES,
+  auditEnvFile,
   autoFixNetlifyToml,
+  buildNetlifyCacheHeaders,
+  convertHeadersToToml,
   convertRedirectsToToml,
+  convertTomlHeadersToFile,
   convertTomlRedirectsToFile,
+  diagnoseNetlifyError,
+  extractSplitFiles,
+  generateScaffold,
   inspectHeaders,
   lintNetlifyToml,
+  resolveContextConfig,
   simulateRedirects,
+  simulateRedirectsBatch,
 } from "./netlify-tools.js";
 import {
   inspectLocalAccess,
@@ -271,7 +284,9 @@ async function handleChatJson(req) {
 
 async function statusPayload(req) {
   const access = inspectLocalAccess(req);
-  const provider = getProvider(undefined, { localAccess: access.allowed });
+  const runtime = detectNetlifyRuntime();
+  const defaultPick = !access.allowed && runtime.aiGatewayEnabled ? "netlify-ai-gateway" : undefined;
+  const provider = getProvider(defaultPick, { localAccess: access.allowed });
   const ready = provider
     ? await provider.available({ localAccess: access.allowed })
     : { ok: false, reason: "Choose a cloud provider and paste your own API key, or sign in with OpenRouter." };
@@ -286,9 +301,12 @@ async function statusPayload(req) {
     disclaimer: "Fan-made community helper. Not affiliated with Netlify.",
     laptopBound: access.allowed,
     localAgents: access.allowed,
+    netlifyRuntime: runtime,
     note: access.allowed
       ? "Local agents can answer on this machine because this request is local and COVE_LOCAL_AGENTS is enabled."
-      : "Local laptop agents are disabled for this request. Paste your own API key or sign in with OpenRouter.",
+      : runtime.aiGatewayEnabled
+        ? "Netlify AI Gateway is enabled by this host. Visitors can also paste their own API key or sign in with OpenRouter."
+        : "Local laptop agents are disabled for this request. Paste your own API key or sign in with OpenRouter.",
     startedAt,
     provider: provider
       ? {
@@ -418,6 +436,7 @@ export async function handleRequest(req) {
         localAgentsOptedIn: localAgentsOptedIn(),
         localAccessAllowed: access.allowed,
         localAccessReasons: access.allowed ? [] : access.reasons,
+        netlifyRuntime: detectNetlifyRuntime(),
       });
     }
     if (pathname === "/api/status" && req.method === "GET") {
@@ -455,23 +474,95 @@ export async function handleRequest(req) {
     if (pathname === "/api/tools/simulate-redirects" && req.method === "POST") {
       const payload = await readToolBody(req);
       const rules = typeof payload.rules === "string" ? payload.rules : "";
-      const testPath = typeof payload.path === "string" ? payload.path : "/";
-      const sim = simulateRedirects(rules, testPath, {
+      const simOpts = {
         staticFileExists: Boolean(payload.staticFileExists),
         country: payload.country || "",
         language: payload.language || "",
         role: payload.role || "",
-      });
+      };
+      const testPath = typeof payload.path === "string" ? payload.path : "/";
+      const sim = simulateRedirects(rules, testPath, simOpts);
+      const batch = Array.isArray(payload.paths) && payload.paths.length
+        ? simulateRedirectsBatch(rules, payload.paths.slice(0, 30), simOpts)
+        : null;
       let converted = null;
       if (payload.convertTo === "toml") converted = convertRedirectsToToml(rules);
       else if (payload.convertTo === "_redirects") converted = convertTomlRedirectsToFile(rules);
-      return json({ ok: true, ...sim, ...(converted !== null ? { converted } : {}) });
+      return json({
+        ok: true,
+        ...sim,
+        ...(batch ? { batch } : {}),
+        ...(converted !== null ? { converted } : {}),
+      });
     }
     if (pathname === "/api/tools/inspect-headers" && req.method === "POST") {
       const payload = await readToolBody(req);
       const headersText = typeof payload.headers === "string" ? payload.headers : "";
       const testPath = typeof payload.path === "string" ? payload.path : "/";
-      return json({ ok: true, ...inspectHeaders(headersText, testPath) });
+      let converted = null;
+      if (payload.convertTo === "toml") converted = convertHeadersToToml(headersText);
+      else if (payload.convertTo === "_headers") converted = convertTomlHeadersToFile(headersText);
+      return json({
+        ok: true,
+        ...inspectHeaders(headersText, testPath),
+        ...(converted !== null ? { converted } : {}),
+      });
+    }
+    if (pathname === "/api/tools/resolve-context" && req.method === "POST") {
+      const payload = await readToolBody(req);
+      const toml = typeof payload.toml === "string" ? payload.toml : "";
+      const contextName = typeof payload.context === "string" ? payload.context : "production";
+      const split = payload.includeSplit ? { split: extractSplitFiles(toml) } : {};
+      return json({ ok: true, ...resolveContextConfig(toml, contextName), ...split });
+    }
+    if (pathname === "/api/tools/cache-headers" && req.method === "GET") {
+      return json({ ok: true, presets: CACHE_PRESETS });
+    }
+    if (pathname === "/api/tools/cache-headers" && req.method === "POST") {
+      const payload = await readToolBody(req, 12_000);
+      return json({ ok: true, ...buildNetlifyCacheHeaders(payload) });
+    }
+    if (pathname === "/api/tools/audit-env" && req.method === "POST") {
+      const payload = await readToolBody(req, 40_000);
+      const envText = typeof payload.env === "string" ? payload.env : "";
+      const context = typeof payload.context === "string" ? payload.context : "production";
+      return json({ ok: true, ...auditEnvFile(envText, { context }) });
+    }
+    if (pathname === "/api/tools/diagnose" && req.method === "POST") {
+      const payload = await readToolBody(req, 60_000);
+      const logText = typeof payload.log === "string" ? payload.log : "";
+      return json({ ok: true, ...diagnoseNetlifyError(logText) });
+    }
+    if (pathname === "/api/tools/scaffold" && req.method === "GET") {
+      return json({
+        ok: true,
+        templates: SCAFFOLD_TEMPLATES.map((t) => ({
+          id: t.id,
+          label: t.label,
+          category: t.category,
+          desc: t.desc,
+          defaultName: t.defaultName,
+          defaultRoute: t.defaultRoute,
+          docsUrl: t.docsUrl,
+        })),
+      });
+    }
+    if (pathname === "/api/tools/scaffold" && req.method === "POST") {
+      const payload = await readToolBody(req, 8_000);
+      const built = generateScaffold(payload.template, {
+        name: payload.name,
+        route: payload.route,
+        lang: payload.lang,
+      });
+      return json({ ok: true, ...built });
+    }
+    if (pathname === "/api/tools/check-url" && req.method === "POST") {
+      const sessionId = getSessionId(req);
+      assertAnalyzeLimit(sessionId);
+      const payload = await readToolBody(req, 4000);
+      const targetUrl = typeof payload.url === "string" ? payload.url : "";
+      const report = await probeLiveUrl(targetUrl, { checkDiscovery: Boolean(payload.checkDiscovery) });
+      return json(report);
     }
     if (pathname === "/api/conversations/analyze" && req.method === "POST") {
       return await handleAnalyze(req);

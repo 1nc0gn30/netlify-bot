@@ -11,6 +11,15 @@
  * Netlify Server API routes, and in scripts/cove-audit.mjs.
  */
 
+import {
+  DIAGNOSTIC_CATALOG,
+  detectFrameworkFromPackageJson,
+  diagnoseNetlifyError,
+  formatAuditMarkdown,
+} from "./netlify-diagnostics.js";
+import { SCAFFOLD_TEMPLATES, generateScaffold } from "./netlify-scaffolder.js";
+import { CACHE_PRESETS, auditEnvFile, buildNetlifyCacheHeaders } from "./netlify-platform-tools.js";
+
 const VALID_REDIRECT_STATUSES = new Set([200, 301, 302, 303, 307, 308, 404, 410, 451]);
 const VALID_BUNDLERS = new Set(["esbuild", "zisi", "nft"]);
 const SECRET_PATTERNS = [
@@ -138,6 +147,7 @@ export function parseNetlifyToml(raw) {
     headers: [],
     edgeFunctions: [],
     plugins: [],
+    images: {},
     syntaxErrors: [],
   };
 
@@ -217,6 +227,8 @@ export function parseNetlifyToml(raw) {
       currentEdge[rawKey] = val;
     } else if (section === "plugins" && currentPlugin) {
       currentPlugin[rawKey] = val;
+    } else if (section === "images") {
+      result.images[rawKey] = { value: val, line: lineNo };
     } else if (section?.startsWith("context.")) {
       const parts = section.split(".");
       const ctxName = parts[1] || "default";
@@ -297,6 +309,13 @@ export function lintNetlifyToml(raw) {
           25,
         );
       }
+    }
+  }
+
+  // Edge function checks
+  for (const ef of parsed.edgeFunctions) {
+    if (!ef.path || !ef.function) {
+      push("error", "INCOMPLETE_EDGE_FN", `Line ${ef.line}: [[edge_functions]] requires both \`path\` and \`function\`.`, ef.line, 12);
     }
   }
 
@@ -935,12 +954,13 @@ export function inspectHeaders(raw, requestPath = "/") {
   );
 
   const cc = effectiveLower["cache-control"] || "";
+  const cdnCc = effectiveLower["netlify-cdn-cache-control"] || "";
   const warnings = [];
   if (!isAsset && /immutable/i.test(cc)) {
     score = Math.max(0, score - 18);
-    warnings.push(`Route ${cleanPath} looks like HTML/dynamic content, but receives \`immutable\` Cache-Control. Remove immutable on non-hashed HTML routes.`);
+    warnings.push(`Route ${cleanPath} looks like HTML/dynamic content, but receives \`immutable\` Cache-Control. Remove immutable on non-hashed HTML routes (use \`Netlify-CDN-Cache-Control: public, durable, max-age=3600\` for edge caching instead).`);
   }
-  if (isAsset && !cc) {
+  if (isAsset && !cc && !cdnCc) {
     warnings.push(`Static asset route ${cleanPath} has no Cache-Control rule. Consider \`public, max-age=31536000, immutable\` for fingerprinted assets.`);
   }
 
@@ -956,17 +976,221 @@ export function inspectHeaders(raw, requestPath = "/") {
   };
 }
 
+/**
+ * Build a valid Netlify Image CDN transformation URL (/.netlify/images?...).
+ */
+export function buildImageCdnUrl(opts = {}) {
+  const src = String(opts.url || "/assets/cove-stone-idle.webp").trim() || "/assets/cove-stone-idle.webp";
+  const params = new URLSearchParams();
+  params.set("url", src);
+  if (opts.w) params.set("w", String(opts.w).replace(/[^\d]/g, ""));
+  if (opts.h) params.set("h", String(opts.h).replace(/[^\d]/g, ""));
+  if (opts.fit && ["contain", "cover", "fill"].includes(opts.fit)) params.set("fit", opts.fit);
+  if (opts.fm && ["avif", "webp", "jpg", "png", "gif", "blurhash"].includes(opts.fm)) params.set("fm", opts.fm);
+  if (opts.q) {
+    const q = Math.max(1, Math.min(100, Number.parseInt(String(opts.q), 10) || 80));
+    params.set("q", String(q));
+  }
+  return `/.netlify/images?${params.toString()}`;
+}
+
+export {
+  CACHE_PRESETS,
+  DIAGNOSTIC_CATALOG,
+  SCAFFOLD_TEMPLATES,
+  auditEnvFile,
+  buildNetlifyCacheHeaders,
+  detectFrameworkFromPackageJson,
+  diagnoseNetlifyError,
+  formatAuditMarkdown,
+  generateScaffold,
+};
+
+/**
+ * Convert `_headers` lines into `netlify.toml` `[[headers]]` blocks.
+ */
+export function convertHeadersToToml(raw) {
+  const blocks = parseHeaders(raw).filter((b) => b.for && Object.keys(b.values || {}).length);
+  if (!blocks.length) return "# No valid header blocks to convert.\n";
+  return `${blocks
+    .map((b) => {
+      const lines = ["[[headers]]", `  for = "${b.for}"`, "  [headers.values]"];
+      for (const [k, v] of Object.entries(b.values)) {
+        lines.push(`    ${k} = "${String(v).replaceAll('"', '\\"')}"`);
+      }
+      return lines.join("\n");
+    })
+    .join("\n\n")}\n`;
+}
+
+/**
+ * Convert `netlify.toml` `[[headers]]` blocks into standalone `_headers` file syntax.
+ */
+export function convertTomlHeadersToFile(raw) {
+  const blocks = parseHeaders(raw).filter((b) => b.for && Object.keys(b.values || {}).length);
+  if (!blocks.length) return "# No valid [[headers]] blocks found.\n";
+  return `${blocks
+    .map((b) => {
+      const lines = [b.for];
+      for (const [k, v] of Object.entries(b.values)) {
+        lines.push(`  ${k}: ${v}`);
+      }
+      return lines.join("\n");
+    })
+    .join("\n\n")}\n`;
+}
+
+/**
+ * Extract standalone `_redirects` and `_headers` files from a `netlify.toml` configuration.
+ */
+export function extractSplitFiles(tomlRaw) {
+  const parsed = parseNetlifyToml(tomlRaw);
+  const redirectsText = parsed.redirects.length ? convertTomlRedirectsToFile(tomlRaw) : "";
+  const headersText = parsed.headers.length ? convertTomlHeadersToFile(tomlRaw) : "";
+  return {
+    redirectCount: parsed.redirects.length,
+    headerCount: parsed.headers.length,
+    redirectsText,
+    headersText,
+  };
+}
+
+/**
+ * Resolve Netlify's deploy context cascade (`[build]` + `[build.environment]` overridden by
+ * `[context.<name>]` + `[context.<name>.environment]`) with key-level provenance.
+ */
+export function resolveContextConfig(tomlRaw, contextName = "production") {
+  const parsed = parseNetlifyToml(tomlRaw);
+  const target = String(contextName || "production").trim() || "production";
+  const defaultContexts = ["production", "deploy-preview", "branch-deploy"];
+  const explicitContexts = Object.keys(parsed.contexts || {});
+  const availableContexts = [...new Set([...defaultContexts, ...explicitContexts])];
+  const ctxData = parsed.contexts[target] || { values: {}, env: {} };
+  const hasExplicitContext = Object.prototype.hasOwnProperty.call(parsed.contexts, target);
+
+  const buildKeys = ["base", "command", "publish", "functions", "ignore", "edge_functions"];
+  const build = {};
+  const buildSources = {};
+  const overriddenBuildKeys = [];
+
+  for (const key of buildKeys) {
+    const baseVal = parsed.build[key]?.value;
+    const ctxVal = ctxData.values?.[key]?.value;
+    if (ctxVal !== undefined) {
+      build[key] = ctxVal;
+      buildSources[key] = `context.${target}`;
+      overriddenBuildKeys.push(key);
+    } else if (baseVal !== undefined) {
+      build[key] = baseVal;
+      buildSources[key] = "build";
+    } else if (key === "functions" && parsed.functions.directory?.value !== undefined) {
+      build[key] = parsed.functions.directory.value;
+      buildSources[key] = "functions";
+    }
+  }
+
+  const environment = {};
+  const envSources = {};
+  const overriddenEnvKeys = [];
+
+  for (const [k, meta] of Object.entries(parsed.buildEnv || {})) {
+    environment[k] = meta.value;
+    envSources[k] = "build.environment";
+  }
+  for (const [k, meta] of Object.entries(ctxData.env || {})) {
+    if (k in environment) overriddenEnvKeys.push(k);
+    environment[k] = meta.value;
+    envSources[k] = `context.${target}.environment`;
+  }
+
+  const warnings = [];
+  if (!build.publish) {
+    warnings.push(`Resolved context "${target}" has no publish directory configured.`);
+  }
+  if (target === "deploy-preview" && !hasExplicitContext) {
+    warnings.push("No [context.deploy-preview] block defined — Deploy Previews inherit exact [build] settings.");
+  }
+  if (target === "production" && String(environment.ROBOTS_POLICY || "").toLowerCase().includes("noindex")) {
+    warnings.push('Production context resolves ROBOTS_POLICY containing "noindex" — check that preview noindex rules are scoped to [context.deploy-preview].');
+  }
+  for (const [k, v] of Object.entries(environment)) {
+    const strVal = String(v ?? "");
+    for (const pat of SECRET_PATTERNS) {
+      if (pat.re.test(strVal)) {
+        warnings.push(`Resolved env key \`${k}\` matches ${pat.name}. Never commit secrets into netlify.toml.`);
+      }
+    }
+  }
+
+  return {
+    context: target,
+    availableContexts,
+    hasExplicitContext,
+    build,
+    buildSources,
+    environment,
+    envSources,
+    overriddenBuildKeys,
+    overriddenEnvKeys,
+    warnings,
+  };
+}
+
+/**
+ * Simulate a list of test paths against the same redirect ruleset at once.
+ */
+export function simulateRedirectsBatch(raw, paths = [], options = {}) {
+  const list = (Array.isArray(paths) ? paths : String(paths || "").split(/\r?\n/))
+    .map((p) => String(p || "").trim())
+    .filter(Boolean);
+  const rows = list.map((testPath) => {
+    const res = simulateRedirects(raw, testPath, options);
+    return {
+      path: testPath,
+      matched: res.matched,
+      staticShadowed: res.staticShadowed,
+      loopDetected: res.loopDetected,
+      lineNo: res.winner?.rule?.lineNo ?? null,
+      status: res.winner?.rule?.status ?? null,
+      force: Boolean(res.winner?.rule?.force),
+      target: res.winner?.target ?? null,
+      params: res.winner?.params ?? {},
+    };
+  });
+  return {
+    total: rows.length,
+    matchedCount: rows.filter((r) => r.matched).length,
+    loopCount: rows.filter((r) => r.loopDetected).length,
+    rows,
+  };
+}
+
 export const CoveToolsEngine = {
   parseNetlifyToml,
   lintNetlifyToml,
   autoFixNetlifyToml,
   generateNetlifyToml,
+  resolveContextConfig,
+  extractSplitFiles,
   parseRedirects,
   simulateRedirects,
+  simulateRedirectsBatch,
   convertRedirectsToToml,
   convertTomlRedirectsToFile,
   parseHeaders,
   inspectHeaders,
+  convertHeadersToToml,
+  convertTomlHeadersToFile,
+  buildNetlifyCacheHeaders,
+  auditEnvFile,
+  buildImageCdnUrl,
+  diagnoseNetlifyError,
+  detectFrameworkFromPackageJson,
+  formatAuditMarkdown,
+  generateScaffold,
+  CACHE_PRESETS,
+  DIAGNOSTIC_CATALOG,
+  SCAFFOLD_TEMPLATES,
 };
 
 if (typeof globalThis !== "undefined") {

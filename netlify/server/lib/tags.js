@@ -6,6 +6,8 @@ export const TAGS = [
   "Deploys",
   "Functions",
   "Server",
+  "AI & Agents",
+  "Database",
   "Redirects",
   "Forms",
   "Blobs",
@@ -22,15 +24,22 @@ const KEYWORDS = {
   ],
   Functions: [
     "netlify function", "netlify functions", "background function", "scheduled function",
-    "lambda", "serverless function", "functions directory",
+    "lambda", "serverless function", "functions directory", "edge function", "async workload",
   ],
   Server: [
     "netlify server", "long-running", "server/index.js", "@netlify/server",
     "netlify server vs", "persistent process", "early access server",
   ],
+  "AI & Agents": [
+    "ai gateway", "agent runner", "agent runners", "netlify agents", "netlify create",
+    "mcp", "@netlify/mcp", "mcp.netlify.com", "netlify.ai", "connectors", "skills",
+  ],
+  Database: [
+    "netlify database", "netlify db", "@netlify/database", "postgres", "drizzle", "migration", "migrations",
+  ],
   Redirects: [
     "redirect", "redirects", "_redirects", "rewrite", "rewrites", "splat",
-    "status = 301", "force = true",
+    "status = 301", "force = true", "cache-control", "image cdn", "/.netlify/images",
   ],
   Forms: [
     "netlify form", "netlify forms", "data-netlify", "form-name", "honeypot",
@@ -45,11 +54,11 @@ const KEYWORDS = {
   ],
   CLI: [
     "netlify cli", "netlify dev", "netlify login", "netlify link", "netlify init",
-    "--live", "netlify.toml", "cli command", "npx netlify",
+    "--live", "netlify.toml", "cli command", "npx netlify", "netlify serve", "netlify claim",
   ],
   Billing: [
     "billing", "invoice", "pricing plan", "pro plan", "enterprise plan",
-    "credit card", "team seat", "quota", "bandwidth overage",
+    "credit card", "team seat", "quota", "bandwidth overage", "credits",
   ],
   Debugging: [
     "error", "failed", "failure", "not working", "doesn't work", "timeout",

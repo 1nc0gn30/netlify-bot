@@ -7,15 +7,31 @@ import { LIMITS } from "./guards.js";
 export const SOURCE_CATALOG = [
   { id: "netlify-ai", url: "https://netlify.ai", title: "Netlify setup for AI agents" },
   { id: "llms", url: "https://docs.netlify.com/llms.txt", title: "Netlify docs index for LLMs" },
+  { id: "ai-gateway", url: "https://docs.netlify.com/build/ai-gateway/overview.md", title: "Netlify AI Gateway overview" },
+  { id: "agent-runners", url: "https://docs.netlify.com/build/build-with-ai/agent-runners/overview.md", title: "Agent Runners & Connectors" },
+  { id: "agent-setup", url: "https://docs.netlify.com/build/build-with-ai/agent-setup-guides/agent-setup-overview.md", title: "Agent Setup, Skills & MCP Server" },
   { id: "server", url: "https://docs.netlify.com/build/server.md", title: "Netlify Server overview" },
   { id: "server-get-started", url: "https://docs.netlify.com/build/server/get-started.md", title: "Get started with Netlify Server" },
   { id: "server-local", url: "https://docs.netlify.com/build/server/local-development.md", title: "Netlify Server local development" },
   { id: "functions", url: "https://docs.netlify.com/build/functions/overview.md", title: "Netlify Functions overview" },
   { id: "functions-get-started", url: "https://docs.netlify.com/build/functions/get-started.md", title: "Get started with Functions" },
   { id: "edge", url: "https://docs.netlify.com/build/edge-functions/overview.md", title: "Edge Functions overview" },
+  { id: "async-workloads", url: "https://docs.netlify.com/build/async-workloads/overview.md", title: "Async Workloads overview" },
+  { id: "database", url: "https://docs.netlify.com/build/data-and-storage/netlify-database/index.md", title: "Netlify Database (Postgres)" },
+  { id: "database-start", url: "https://docs.netlify.com/build/data-and-storage/netlify-database/getting-started.md", title: "Netlify Database getting started" },
   { id: "blobs", url: "https://docs.netlify.com/build/data-and-storage/netlify-blobs.md", title: "Netlify Blobs" },
+  { id: "image-cdn", url: "https://docs.netlify.com/build/image-cdn/overview.md", title: "Netlify Image CDN" },
+  { id: "caching", url: "https://docs.netlify.com/build/caching/caching-overview.md", title: "Caching & Cache-Control overview" },
+  { id: "cache-api", url: "https://docs.netlify.com/build/caching/cache-api.md", title: "Netlify Cache API" },
   { id: "forms", url: "https://docs.netlify.com/manage/forms/setup.md", title: "Netlify Forms setup" },
-  { id: "redirects", url: "https://docs.netlify.com/manage/routing/redirects/overview.md", title: "Redirects" },
+  { id: "redirects", url: "https://docs.netlify.com/manage/routing/redirects/overview.md", title: "Redirects & Rewrites" },
+  { id: "file-config", url: "https://docs.netlify.com/build/configure-builds/file-based-configuration.md", title: "File-based configuration (netlify.toml)" },
+  { id: "env-vars", url: "https://docs.netlify.com/build/environment-variables/overview.md", title: "Environment Variables overview" },
+  { id: "secrets-controller", url: "https://docs.netlify.com/build/environment-variables/secrets-controller.md", title: "Secrets Controller & Scanning" },
+  { id: "build-plugins", url: "https://docs.netlify.com/extend/develop-and-share/develop-build-plugins.md", title: "Netlify Build Plugins" },
+  { id: "domains", url: "https://docs.netlify.com/manage/domains/domains-fundamentals/understand-domains.md", title: "Custom Domains & DNS" },
+  { id: "https-ssl", url: "https://docs.netlify.com/manage/domains/secure-domains-with-https/https-ssl.md", title: "HTTPS & SSL Certificates" },
+  { id: "dns-troubleshooting", url: "https://docs.netlify.com/manage/domains/troubleshooting-tips.md", title: "DNS & HTTPS Troubleshooting" },
   { id: "cli", url: "https://docs.netlify.com/api-and-cli-guides/cli-guides/get-started-with-cli.md", title: "Get started with the CLI" },
   { id: "preview-servers", url: "https://docs.netlify.com/manage/preview-servers/overview.md", title: "Preview Servers" },
   { id: "dev-cli", url: "https://github.com/netlify/cli/blob/main/docs/commands/dev.md", title: "netlify dev command (CLI docs)" },
@@ -169,8 +185,21 @@ function scoreSource(source, text, terms) {
   return score;
 }
 
-function extractSnippet(text, terms, maxLen = 240) {
-  const clean = String(text || "").replace(/\r\n/g, "\n").trim();
+function cleanDocBody(raw) {
+  let text = String(raw || "").replace(/\r\n/g, "\n");
+  // Strip cache header lines (# Title / Source: / Fetched:)
+  text = text.replace(/^# [^\n]+\n+Source: [^\n]+\nFetched: [^\n]+\n+/m, "");
+  // Strip YAML frontmatter blocks
+  text = text.replace(/^---\n[\s\S]*?\n---\n*/m, "");
+  // Strip repeated docs.netlify.com llms.txt callout banner
+  text = text.replace(/^>\s*For the complete documentation index for AI agents,[\s\S]*?(?:\n\n|$)/gm, "");
+  // Convert markdown links [label](url) -> label for clean readable snippets
+  text = text.replace(/\[([^\]]+)\]\([^)]+\)/g, "$1");
+  return text.trim();
+}
+
+function extractSnippet(text, terms, maxLen = 220) {
+  const clean = cleanDocBody(text);
   if (!clean) return "";
   const lower = clean.toLowerCase();
   let bestIdx = -1;
@@ -179,11 +208,14 @@ function extractSnippet(text, terms, maxLen = 240) {
     if (idx !== -1 && (bestIdx === -1 || idx < bestIdx)) bestIdx = idx;
   }
   if (bestIdx === -1) {
-    const firstPara = clean.split(/\n{2,}/).find((p) => !p.startsWith("#") && !p.startsWith("Source:") && !p.startsWith("Fetched:")) || clean;
+    const firstPara = clean
+      .split(/\n{2,}/)
+      .map((p) => p.replace(/^#+\s*/, "").replace(/\s+/g, " ").trim())
+      .find((p) => p.length > 35 && !p.startsWith("|") && !p.startsWith("```")) || clean;
     return firstPara.replace(/\s+/g, " ").trim().slice(0, maxLen);
   }
-  const start = Math.max(0, bestIdx - 70);
-  const slice = clean.slice(start, start + maxLen).replace(/\s+/g, " ").trim();
+  const start = Math.max(0, bestIdx - 60);
+  const slice = clean.slice(start, start + maxLen).replace(/[#*`]+/g, "").replace(/\s+/g, " ").trim();
   return `${start > 0 ? "…" : ""}${slice}${start + maxLen < clean.length ? "…" : ""}`;
 }
 
