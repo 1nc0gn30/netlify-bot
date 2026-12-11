@@ -281,12 +281,14 @@ export async function searchKnowledge({ query = "", limit = 12 } = {}) {
     }
   }
 
+  let officialCount = 0;
   for (const source of SOURCE_CATALOG) {
     const file = join(cacheDir, `${source.id}.md`);
     if (!existsSync(file)) continue;
     try {
       const text = (await readFile(file, "utf8")).trim();
       if (!text) continue;
+      officialCount += 1;
       const score = terms.length ? scoreSource(source, text, terms) : 5;
       if (!terms.length || score > 0) {
         matches.push({
@@ -301,6 +303,23 @@ export async function searchKnowledge({ query = "", limit = 12 } = {}) {
       }
     } catch {
       /* skip unreadable cache file */
+    }
+  }
+  if (officialCount === 0) {
+    for (const source of SOURCE_CATALOG) {
+      const metaText = `${source.title} ${source.url}`;
+      const score = terms.length ? scoreSource(source, metaText, terms) : 5;
+      if (!terms.length || score > 0) {
+        matches.push({
+          kind: "official-source",
+          id: source.id,
+          title: source.title,
+          url: source.url,
+          snippet: source.title,
+          chars: metaText.length,
+          score,
+        });
+      }
     }
   }
 
