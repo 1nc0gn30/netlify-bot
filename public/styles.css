@@ -1397,6 +1397,10 @@ html[data-theme="dark"] .slash-item code {
   align-items: start;
 }
 
+.wb-grid[hidden] {
+  display: none !important;
+}
+
 .wb-controls {
   display: flex;
   flex-direction: column;
@@ -2136,7 +2140,17 @@ html[data-theme="dark"] .wb-privacy-banner {
   font-size: 0.8rem;
 }
 
-.shortcut-row span {
+.shortcut-keys {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  flex-shrink: 0;
+  color: var(--color-text-weaker);
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+}
+
+.shortcut-desc {
   color: var(--color-text-weak);
   text-align: right;
 }

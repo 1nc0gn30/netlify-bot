@@ -342,12 +342,21 @@ export async function buildPromptKnowledge({ maxChars = 48_000, query = "" } = {
       // skip unreadable cache files
     }
   }
+  if (loaded.length === 0) {
+    // Cold-cache fallback (fresh checkout / serverless cold start): rank SOURCE_CATALOG metadata deterministically.
+    for (let i = 0; i < SOURCE_CATALOG.length; i += 1) {
+      const source = SOURCE_CATALOG[i];
+      const boost = source.id === "netlify-ai" ? 1000 : 0;
+      const score = boost + scoreSource(source, `${source.title} ${source.url}`, terms);
+      loaded.push({ source, text: "", score, order: i });
+    }
+  }
   if (terms.length) {
     loaded.sort((a, b) => (b.score - a.score) || (a.order - b.order));
   }
   const rankedIds = [];
   for (const item of loaded) {
-    chunks.push(item.text);
+    if (item.text) chunks.push(item.text);
     rankedIds.push(item.source.id);
   }
   let combined = chunks.join("\n\n---\n\n");

@@ -25,6 +25,13 @@
       "description": "Parse, score, lint, and optionally auto-fix a netlify.toml configuration."
     },
     {
+      "id": "resolve-context",
+      "method": "POST",
+      "path": "/api/tools/resolve-context",
+      "auth": "none",
+      "description": "Resolve [build] + [context.*] deploy context inheritance and optionally extract split _redirects/_headers."
+    },
+    {
       "id": "simulate-redirects",
       "method": "POST",
       "path": "/api/tools/simulate-redirects",
@@ -36,7 +43,21 @@
       "method": "POST",
       "path": "/api/tools/inspect-headers",
       "auth": "none",
-      "description": "Evaluate effective response headers and security/caching posture for a route."
+      "description": "Evaluate effective response headers, grade security/caching posture, and convert _headers <-> TOML."
+    },
+    {
+      "id": "cache-headers",
+      "method": "POST",
+      "path": "/api/tools/cache-headers",
+      "auth": "none",
+      "description": "Generate and validate 2026 Netlify-CDN-Cache-Control (durable, s-maxage, SWR), Cache-Tag, Netlify-Vary, and purgeCache() code."
+    },
+    {
+      "id": "audit-env",
+      "method": "POST",
+      "path": "/api/tools/audit-env",
+      "auth": "none",
+      "description": "Audit .env files for client-exposed secrets, Netlify Secrets Scanning collisions, and masked netlify env:set commands."
     },
     {
       "id": "diagnose",
@@ -64,8 +85,11 @@
     "localStdioCommand": "node scripts/cove-mcp-server.mjs",
     "tools": [
       "cove_lint_toml",
+      "cove_resolve_context",
       "cove_simulate_redirects",
       "cove_inspect_headers",
+      "cove_build_cache_headers",
+      "cove_audit_env",
       "cove_diagnose_error",
       "cove_scaffold_code",
       "cove_check_live_url",

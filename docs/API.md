@@ -72,7 +72,7 @@ Generates a short title (≤ 8 words) and 1–3 topic tags (`Deploys`, `Function
 ## Knowledge & Research
 
 ### `GET /api/knowledge?q=<query>&limit=<1..30>`
-Searches Cove's verified CLI claims (`knowledge/netlify-ai.md`) and 14 cached official Netlify docs. Works publicly with zero API keys.
+Searches Cove's 14 verified CLI claims (`knowledge/netlify-ai.md`) and 30 cached official 2026 Netlify docs. Works publicly with zero API keys.
 
 ```bash
 curl -s "https://cove-netlify-bot.netlify.app/api/knowledge?q=redirects&limit=5"
@@ -82,7 +82,7 @@ curl -s "https://cove-netlify-bot.netlify.app/api/knowledge?q=redirects&limit=5"
 Returns the shareable Markdown guide containing verified CLI claims, source-backed notes, and changelog.
 
 ### `POST /api/knowledge/refresh` *(Localhost + `COVE_LOCAL_AGENTS=1` only)*
-Re-fetches all 14 official Netlify docs into `knowledge/cache/`. Returns `403` on public or tunneled hosts.
+Re-fetches all 30 official Netlify docs into `knowledge/cache/`. Returns `403` on public or tunneled hosts.
 
 ### `POST /api/research` *(Localhost + `COVE_LOCAL_AGENTS=1` only)*
 Refreshes official docs, runs read-only `netlify --version` / `--help` verification probes, and regenerates `knowledge/netlify-ai.md`. Returns `409` if a research job is already running, `403` on public hosts.
@@ -102,6 +102,15 @@ curl -s -X POST http://localhost:8971/api/tools/lint-toml \
   -d '{"toml":"[build]\n  command = \"npm run build\"\n","fix":true}'
 ```
 
+### `POST /api/tools/resolve-context`
+Resolves Netlify's `netlify.toml` deploy context inheritance (`[build]` + `[build.environment]` overridden by `[context.<name>]` + `[context.<name>.environment]`) with key-level provenance. Pass `"includeSplit": true` to extract standalone `_redirects` and `_headers` text.
+
+```bash
+curl -s -X POST http://localhost:8971/api/tools/resolve-context \
+  -H 'content-type: application/json' \
+  -d '{"toml":"[build]\n  publish = \"dist\"\n[context.deploy-preview.environment]\n  ROBOTS_POLICY = \"noindex\"\n","context":"deploy-preview","includeSplit":true}'
+```
+
 ### `POST /api/tools/simulate-redirects`
 Evaluates `_redirects` or `[[redirects]]` TOML rules against a request path (including query params, geo/role conditions, and static-file shadowing). Pass `"convertTo": "toml"` or `"convertTo": "_redirects"` to transpile rules in the same call.
 
@@ -117,15 +126,34 @@ curl -s -X POST http://localhost:8971/api/tools/simulate-redirects \
 ```
 
 ### `POST /api/tools/inspect-headers`
-Evaluates `_headers` or `[[headers]]` TOML blocks against a route path, merges effective headers, and grades security/caching posture.
+Evaluates `_headers` or `[[headers]]` TOML blocks against a route path, merges effective headers, and grades security/caching posture. Pass `"convertTo": "toml"` or `"convertTo": "_headers"` for bidirectional conversion.
 
 ```bash
 curl -s -X POST http://localhost:8971/api/tools/inspect-headers \
   -H 'content-type: application/json' \
   -d '{
     "headers": "/*\n  X-Frame-Options: SAMEORIGIN\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: strict-origin-when-cross-origin\n",
-    "path": "/"
+    "path": "/",
+    "convertTo": "toml"
   }'
+```
+
+### `GET /api/tools/cache-headers` & `POST /api/tools/cache-headers`
+Lists Netlify 2026 edge caching presets (`GET`) or generates and validates `Cache-Control`, `Netlify-CDN-Cache-Control` (`durable`, `s-maxage`, `stale-while-revalidate`), `Cache-Tag`, `Netlify-Vary`, `[[headers]]` TOML, and `@netlify/functions` `purgeCache()` code (`POST`).
+
+```bash
+curl -s -X POST http://localhost:8971/api/tools/cache-headers \
+  -H 'content-type: application/json' \
+  -d '{"route":"/blog/*","cdnMaxAge":3600,"swr":86400,"durable":true,"cacheTags":"blog,posts"}'
+```
+
+### `POST /api/tools/audit-env`
+Audits `.env` text for client-exposed secrets (`VITE_*` / `NEXT_PUBLIC_*`), Netlify Secrets Scanning collisions, duplicate keys, and reserved Netlify system variables, returning metadata and masked `netlify env:set --secret` CLI commands without echoing raw secret values. *(In the browser UI, this tool runs 100% locally and never calls the server.)*
+
+```bash
+curl -s -X POST http://localhost:8971/api/tools/audit-env \
+  -H 'content-type: application/json' \
+  -d '{"env":"VITE_SITE_NAME=Cove\nDATABASE_URL=postgres://user:pass@localhost/db\n","context":"production"}'
 ```
 
 ### `POST /api/tools/diagnose`

@@ -15,17 +15,20 @@
 ## Stateless Deterministic Tooling APIs (No API Key Required)
 
 - `POST /api/tools/lint-toml` — Parse, score (0-100), lint, and auto-fix (`fix: true`) any `netlify.toml`
+- `POST /api/tools/resolve-context` — Resolve Netlify deploy context cascade (`[build]` + `[context.<name>]` + env provenance) and optionally extract split `_redirects` / `_headers` files
 - `POST /api/tools/simulate-redirects` — Evaluate `_redirects` or `[[redirects]]` TOML rules (single path or batch `paths[]`, splats, params, query strings, Country/Language/Role conditions, static-file shadowing, bidirectional TOML converter)
-- `POST /api/tools/inspect-headers` — Merge `_headers` or `[[headers]]` blocks for any route path and grade security & caching
+- `POST /api/tools/inspect-headers` — Merge `_headers` or `[[headers]]` blocks for any route path, grade security & caching, and convert `_headers` ↔ TOML
+- `GET/POST /api/tools/cache-headers` — Build and validate 2026 `Cache-Control`, `Netlify-CDN-Cache-Control` (`durable`, `s-maxage`, `stale-while-revalidate`), `Cache-Tag`, `Netlify-Vary`, TOML, and `@netlify/functions` `purgeCache()` code
+- `POST /api/tools/audit-env` — Audit `.env` files for client-exposed secrets (`VITE_*` / `NEXT_PUBLIC_*`), Netlify Secrets Scanning collisions, reserved system vars, and emit masked `netlify env:set --secret` CLI commands (browser UI runs 100% locally)
 - `POST /api/tools/diagnose` — Deterministically diagnose 18+ Netlify build/deploy/function/DNS/Blobs/AI Gateway error signatures
 - `GET/POST /api/tools/scaffold` — Generate copy-ready 2026 JS/TS starter code for Functions v2, Background/Scheduled Functions, Edge Functions, Netlify Server, Blobs, Database, AI Gateway, Async Workloads, and Forms
 - `POST /api/tools/check-url` — SSRF-hardened read-only HTTPS probe for live headers, Netlify Edge CDN detection, and optional `robots.txt` / `sitemap.xml` / `llms.txt` discovery checks
 
 ## Local CLI & MCP Server Integration
 
-- Repo Auditor CLI: `node scripts/cove-audit.mjs [targetDir] [--format json|markdown] [--fix] [--diagnose <log>] [--check-url <https://...>]`
+- Repo Auditor CLI: `node scripts/cove-audit.mjs [targetDir] [--format json|markdown] [--fix] [--context <name>] [--env <file>] [--diagnose <log>] [--check-url <https://...>]`
 - Cove MCP Server (stdio JSON-RPC 2.0): `node scripts/cove-mcp-server.mjs`
-  - Tools (8): `cove_lint_toml`, `cove_simulate_redirects`, `cove_inspect_headers`, `cove_diagnose_error`, `cove_scaffold_code`, `cove_check_live_url`, `cove_search_knowledge`, `cove_audit_repo`
+  - Tools (11): `cove_lint_toml`, `cove_resolve_context`, `cove_simulate_redirects`, `cove_inspect_headers`, `cove_build_cache_headers`, `cove_audit_env`, `cove_diagnose_error`, `cove_scaffold_code`, `cove_check_live_url`, `cove_search_knowledge`, `cove_audit_repo`
   - Resources (2): `cove://knowledge/netlify-ai.md`, `cove://knowledge/index.json`
 - Official Netlify MCP Server (for deploy/project mutations): `npx -y @netlify/mcp` or remote HTTP `https://mcp.netlify.com/mcp`
 - Official Netlify Agent Skills: `npx skills add netlify/context-and-tools --skill '*' --yes`

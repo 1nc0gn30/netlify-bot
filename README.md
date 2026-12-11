@@ -8,7 +8,7 @@
   <img src="./public/assets/cove-stone-idle.webp" alt="Cove mascot — Buoy, a sculpted cream stone with a glowing cyan inlet" width="220" />
 </p>
 
-Cove combines an interactive community guide (with its articulated mascot **Buoy**) and a 100% deterministic 6-tool Netlify developer workbench. Chat answers are grounded in **30 official 2026 pages** from [netlify.ai](https://netlify.ai) and [docs.netlify.com](https://docs.netlify.com) — including **AI Gateway**, **Agent Runners**, **Netlify Database**, **Netlify Server**, **Async Workloads**, **Image CDN**, **Cache API**, **Secrets Controller**, **Custom Domains & SSL**, **Functions**, **Blobs**, **Redirects**, and **MCP** — ranked per question, alongside **14 read-only CLI checks** compiled into [`knowledge/netlify-ai.md`](knowledge/netlify-ai.md) and served at `/netlify-ai.md`.
+Cove combines an interactive community guide (with its articulated mascot **Buoy**) and a 100% deterministic 7-tool Netlify developer workbench. Chat answers are grounded in **30 official 2026 pages** from [netlify.ai](https://netlify.ai) and [docs.netlify.com](https://docs.netlify.com) — including **AI Gateway**, **Agent Runners**, **Netlify Database**, **Netlify Server**, **Async Workloads**, **Image CDN**, **Cache API**, **Secrets Controller**, **Custom Domains & SSL**, **Functions**, **Blobs**, **Redirects**, and **MCP** — ranked per question, alongside **14 read-only CLI checks** compiled into [`knowledge/netlify-ai.md`](knowledge/netlify-ai.md) and served at `/netlify-ai.md`.
 
 ---
 
@@ -29,7 +29,7 @@ Cove combines an interactive community guide (with its articulated mascot **Buoy
 flowchart LR
   subgraph Client["Browser Client (public/)"]
     UI["Buoy Interactive Bot + Chat UI\n(app.js, mascot.js, slash commands)"]
-    WB["4-Tool Workbench & Docs Explorer\n(workbench.js + tools-engine.js)"]
+    WB["7-Tool Workbench & Docs Explorer\n(workbench.js + tools-engine.js)"]
     KEYS["Tab sessionStorage\n(BYOK / OpenRouter PKCE)"]
   end
 
@@ -69,24 +69,27 @@ flowchart LR
 - **BYOK, OpenRouter PKCE & Opt-In Netlify AI Gateway**: Bring your own OpenAI, Anthropic, Google Gemini, or xAI key (tab `sessionStorage`), sign in via OpenRouter PKCE, or opt in to Netlify's auto-injected AI Gateway (`COVE_ENABLE_AI_GATEWAY=1`).
 - **Read-Only Netlify Site Inspector + Conversation Import/Export**: Link a Netlify account via CLI ticket, Web OAuth, or PAT to expand recent deploy history (`GET /api/netlify/sites/:id/deploys`), load site build settings into Studio, or probe live headers. Conversations support Markdown export, JSON backup, and JSON import.
 
-### 2. Deterministic 6-Tool Netlify Workbench (`public/tools-engine.js`)
-The exact same zero-dependency engine powers the in-browser Workbench, stateless `/api/tools/*` HTTP routes, local CLI auditor, and Cove's 8-tool MCP server:
-1. **`netlify.toml` Studio, Auditor & Auto-Fixer**: 5 presets + local file import (`Import file`) + PR-ready Markdown audit export (`Copy Audit MD`), grading configs `A+` to `F` (`0–100`) and repairing common pitfalls in one click.
+### 2. Deterministic 7-Tool Netlify Workbench (`public/tools-engine.js`)
+The exact same zero-dependency engine powers the in-browser Workbench (with drag-and-drop file import on every editor), stateless `/api/tools/*` HTTP routes, local CLI auditor, and Cove's 11-tool MCP server:
+1. **`netlify.toml` Studio, Auditor, Context Cascade & Auto-Fixer**: 5 presets + local file import/drag-drop + **Deploy Context Cascade** simulator (`production` / `deploy-preview` / `branch-deploy` / custom branch provenance) + **Split** extractor (`_redirects` & `_headers`) + PR-ready Markdown audit export (`Audit MD`) + one-click Auto-Fix.
 2. **Redirect Simulator, Batch Matrix & TOML Transpiler**: Parses `_redirects` and `[[redirects]]` TOML, evaluates splats, params, query strings, `Country`/`Language`/`Role` conditions, and static-file shadowing (`301` vs `301!`), includes a multi-route **Batch Matrix** view, and converts bidirectionally between `_redirects` and TOML.
-3. **Headers & Live Edge Probe**: Merges offline `_headers` / `[[headers]]` OR probes any public `https://` site (`POST /api/tools/check-url`, SSRF-hardened) for Netlify Edge CDN telemetry (`server: Netlify`, `x-nf-request-id`, `cache-status`), security grade, and live `/robots.txt`, `/sitemap.xml`, and `/llms.txt` discovery status.
-4. **Error Doctor (`netlify-diagnostics.js`)**: Deterministically diagnoses 18 Netlify build, deploy, SPA 404, timeout, ESM/CJS, Blobs, AI Gateway, Secrets Scanner, CORS, OOM, SSL/CAA, and Database error signatures with copyable fixes and official doc links.
-5. **2026 Platform Scaffolder (`netlify-scaffolder.js`)**: Generates downloadable JS & TS starter files for 10 current Netlify primitives (Functions v2, Background, Scheduled Cron, Edge, Netlify Server SSE, Blobs, Database, AI Gateway, Async Workloads, and Forms).
-6. **CLI & 2026 Platform Forge**: Builds copy-ready commands for `dev`, `deploy`, `agents:create`, `database`, `create`, `functions:invoke`, `env:set`, `blobs:list`, `login --request`, `init`, plus **MCP + Skills** setup and a live **Netlify Image CDN (`/.netlify/images`)** URL builder.
+3. **Headers, Live Edge Probe & 2026 Cache-Tag Builder**: Merges offline `_headers` / `[[headers]]` with bidirectional `_headers` ↔ TOML conversion, probes any public `https://` site (`POST /api/tools/check-url`, SSRF-hardened) for Netlify Edge CDN telemetry & live `/robots.txt`/`/sitemap.xml`/`/llms.txt`, and includes an interactive **2026 Edge Cache & Purge Builder** generating `Netlify-CDN-Cache-Control` (`durable`, `s-maxage`, `stale-while-revalidate`), `Cache-Tag`, `Netlify-Vary`, and `@netlify/functions` `purgeCache()` code.
+4. **Local `.env` & Secrets Scanner Auditor (`netlify-platform-tools.js`)**: Runs **100% client-side in the browser** (zero bytes transmitted). Flags client-exposed prefixes (`VITE_*`, `NEXT_PUBLIC_*`, etc.) paired with secret keys/patterns that break Netlify Secrets Scanning, catches duplicate keys & reserved Netlify system vars, and generates masked `netlify env:set --secret` CLI commands without echoing secret values.
+5. **Error Doctor (`netlify-diagnostics.js`)**: Deterministically diagnoses 18 Netlify build, deploy, SPA 404, timeout, ESM/CJS, Blobs, AI Gateway, Secrets Scanner, CORS, OOM, SSL/CAA, and Database error signatures with copyable fixes and official doc links.
+6. **2026 Platform Scaffolder (`netlify-scaffolder.js`)**: Generates downloadable JS & TS starter files for 10 current Netlify primitives (Functions v2, Background, Scheduled Cron, Edge, Netlify Server SSE, Blobs, Database, AI Gateway, Async Workloads, and Forms).
+7. **CLI & 2026 Platform Forge**: Builds copy-ready commands for `dev`, `deploy`, `agents:create`, `database`, `create`, `functions:invoke`, `env:set`, `blobs:list`, `login --request`, `init`, plus **MCP + Skills** setup and a live **Netlify Image CDN (`/.netlify/images`)** URL builder.
 
-### 3. Local CLI Auditor, 8-Tool Cove MCP Server & AX Discovery
-- **Repo Auditor CLI** (auto-detects framework from `package.json`, supports PR Markdown, error diagnosis & live URL checks):
+### 3. Local CLI Auditor, 11-Tool Cove MCP Server & AX Discovery
+- **Repo Auditor CLI** (auto-detects framework from `package.json`, supports PR Markdown, deploy context cascade, local `.env` audit, error diagnosis & live URL checks):
   ```bash
   npm run audit
   node scripts/cove-audit.mjs . --format markdown
+  node scripts/cove-audit.mjs . --context deploy-preview
+  node scripts/cove-audit.mjs --env .env --context production
   node scripts/cove-audit.mjs --diagnose "Task timed out after 10 seconds"
   node scripts/cove-audit.mjs --check-url https://cove-netlify-bot.netlify.app/
   ```
-- **Cove MCP Server (stdio JSON-RPC 2.0)** — 8 tools + 2 live knowledge resources (`cove://knowledge/netlify-ai.md`, `cove://knowledge/index.json`):
+- **Cove MCP Server (stdio JSON-RPC 2.0)** — 11 tools + 2 live knowledge resources (`cove://knowledge/netlify-ai.md`, `cove://knowledge/index.json`):
   ```bash
   npm run mcp
   ```
@@ -127,12 +130,17 @@ COVE_LOCAL_AGENTS=1 npm run dev
 | `POST /api/conversations/analyze` | Public | Auto-title & tag a conversation thread (model + keyword fallback) |
 | `GET /api/knowledge?q=<query>` | Public | Search verified CLI claims and cached official Netlify docs |
 | `POST /api/tools/lint-toml` | Public | Parse, score, lint, and optionally auto-fix (`fix: true`) a `netlify.toml` |
-| `POST /api/tools/simulate-redirects` | Public | Evaluate `_redirects` / TOML rules with trace & optional conversion |
-| `POST /api/tools/inspect-headers` | Public | Evaluate effective response headers and security grade for a path |
-| `POST /api/tools/check-url` | Public | SSRF-hardened read-only HTTPS probe returning live headers & Netlify Edge CDN telemetry |
+| `POST /api/tools/resolve-context` | Public | Resolve `[build]` + `[context.*]` inheritance & extract split `_redirects` / `_headers` |
+| `POST /api/tools/simulate-redirects` | Public | Evaluate `_redirects` / TOML rules (single or batch `paths[]`) & transpile |
+| `POST /api/tools/inspect-headers` | Public | Evaluate effective response headers, grade security, and convert `_headers` ↔ TOML |
+| `GET/POST /api/tools/cache-headers` | Public | Build 2026 `Netlify-CDN-Cache-Control`, `Cache-Tag`, `Netlify-Vary` & `purgeCache()` code |
+| `POST /api/tools/audit-env` | Public | Audit `.env` for client-exposed secrets & emit masked `netlify env:set --secret` commands |
+| `POST /api/tools/diagnose` | Public | Deterministically diagnose 18+ Netlify build/deploy/function/Blobs/DNS errors |
+| `GET/POST /api/tools/scaffold` | Public | Generate copy-ready 2026 JS/TS starter code for 10 Netlify primitives |
+| `POST /api/tools/check-url` | Public | SSRF-hardened read-only HTTPS probe returning live headers, Netlify Edge CDN & discovery files |
 | `GET /netlify-ai.md` | Public | Shareable Markdown guide of verified CLI claims & source-backed notes |
 | `GET/POST /api/netlify/*` | Public | Read-only Netlify account linking (CLI ticket, Web OAuth, PAT) & `/sites/:id/deploys` |
-| `POST /api/knowledge/refresh` | Localhost only | Re-fetch all 23 official Netlify sources into `knowledge/cache/` |
+| `POST /api/knowledge/refresh` | Localhost only | Re-fetch all 30 official Netlify sources into `knowledge/cache/` |
 | `POST /api/research` | Localhost only | Refresh sources, run 14 read-only CLI checks, and rebuild `knowledge/netlify-ai.md` |
 
 See **[docs/API.md](docs/API.md)** for full request/response schemas and `curl` examples.

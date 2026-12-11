@@ -1,14 +1,23 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { resolve } from "node:path";
+import { writeFileSync, unlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import {
+  CACHE_PRESETS,
   DIAGNOSTIC_CATALOG,
   SCAFFOLD_TEMPLATES,
+  auditEnvFile,
+  buildNetlifyCacheHeaders,
+  convertHeadersToToml,
+  convertTomlHeadersToFile,
   detectFrameworkFromPackageJson,
   diagnoseNetlifyError,
+  extractSplitFiles,
   formatAuditMarkdown,
   generateScaffold,
+  resolveContextConfig,
   simulateRedirectsBatch,
 } from "../public/tools-engine.js";
 import { handleRequest } from "../netlify/server/lib/app.js";
@@ -228,4 +237,184 @@ test("CLI auditor supports --format markdown and --diagnose flags", () => {
   const diag = JSON.parse(diagOut);
   assert.equal(diag.matched, true);
   assert.equal(diag.matches[0].id, "oom-exit-137");
+});
+
+test("Deploy Context Cascade resolves [build] + [context.*] overrides and extracts split files", () => {
+  const sampleToml = `[build]
+  command = "npm run build"
+  publish = "dist"
+
+[build.environment]
+  NODE_VERSION = "22"
+  API_ORIGIN = "https://api.prod.example"
+
+[context.deploy-preview]
+  command = "npm run build:preview"
+
+[context.deploy-preview.environment]
+  API_ORIGIN = "https://api.staging.example"
+  ROBOTS_POLICY = "noindex"
+
+[[redirects]]
+  from = "/api/*"
+  to = "/.netlify/functions/:splat"
+  status = 200
+
+[[headers]]
+  for = "/*"
+  [headers.values]
+    X-Frame-Options = "SAMEORIGIN"
+`;
+
+  const prod = resolveContextConfig(sampleToml, "production");
+  assert.equal(prod.build.command, "npm run build");
+  assert.equal(prod.buildSources.command, "build");
+  assert.equal(prod.environment.API_ORIGIN, "https://api.prod.example");
+  assert.equal(prod.environment.ROBOTS_POLICY, undefined);
+
+  const preview = resolveContextConfig(sampleToml, "deploy-preview");
+  assert.equal(preview.hasExplicitContext, true);
+  assert.equal(preview.build.command, "npm run build:preview");
+  assert.equal(preview.buildSources.command, "context.deploy-preview");
+  assert.equal(preview.environment.API_ORIGIN, "https://api.staging.example");
+  assert.equal(preview.environment.ROBOTS_POLICY, "noindex");
+  assert.ok(preview.overriddenBuildKeys.includes("command"));
+  assert.ok(preview.overriddenEnvKeys.includes("API_ORIGIN"));
+
+  const split = extractSplitFiles(sampleToml);
+  assert.equal(split.redirectCount, 1);
+  assert.equal(split.headerCount, 1);
+  assert.match(split.redirectsText, /\/api\/\*\s+\/\.netlify\/functions\/:splat\s+200/);
+  assert.match(split.headersText, /X-Frame-Options: SAMEORIGIN/);
+
+  const roundTripToml = convertHeadersToToml(split.headersText);
+  assert.match(roundTripToml, /\[\[headers\]\]/);
+  assert.match(convertTomlHeadersToFile(roundTripToml), /X-Frame-Options: SAMEORIGIN/);
+});
+
+test("2026 Edge Cache & Purge Builder generates valid Durable Cache, Cache-Tag, Vary & warnings", () => {
+  assert.ok(CACHE_PRESETS.length >= 5);
+  const durable = buildNetlifyCacheHeaders({
+    route: "/blog/*",
+    browserMaxAge: 0,
+    cdnMaxAge: 3600,
+    swr: 86400,
+    durable: true,
+    cacheTags: "blog, posts",
+    varyQuery: "page,sort",
+    varyCountry: "us,gb",
+  });
+  assert.equal(durable.headers["Cache-Control"], "public, max-age=0, must-revalidate");
+  assert.equal(durable.headers["Netlify-CDN-Cache-Control"], "public, durable, s-maxage=3600, stale-while-revalidate=86400");
+  assert.equal(durable.headers["Cache-Tag"], "blog,posts");
+  assert.equal(durable.headers["Netlify-Vary"], "query=page|sort,country=us|gb");
+  assert.match(durable.purgeCode, /purgeCache\(\{/);
+  assert.equal(durable.warnings.length, 0);
+
+  const risky = buildNetlifyCacheHeaders({ route: "/pricing", browserMaxAge: 3600, immutable: true });
+  assert.ok(risky.warnings.length >= 2);
+
+  const priv = buildNetlifyCacheHeaders({ route: "/api/account", privateNoStore: true, durable: true });
+  assert.equal(priv.headers["Cache-Control"], "private, no-store, max-age=0");
+  assert.equal(priv.headers["Netlify-CDN-Cache-Control"], "no-store");
+  assert.ok(priv.warnings.some((w) => /durable/i.test(w)));
+});
+
+test(".env Auditor detects client-exposed secrets, duplicates, reserved vars & never echoes raw values", () => {
+  const syntheticSecret = ["sk", "proj", "9".repeat(28)].join("-");
+  const sampleEnv = [
+    "VITE_SITE_NAME=Cove",
+    `VITE_STRIPE_SECRET_KEY=${syntheticSecret}`,
+    `OPENAI_API_KEY=${syntheticSecret}`,
+    "CONTEXT=production",
+    "NODE_ENV=production",
+    "NODE_ENV=staging",
+  ].join("\n");
+
+  const report = auditEnvFile(sampleEnv, { context: "production" });
+  assert.equal(report.ok, false);
+  assert.ok(report.issues.some((i) => i.code === "CLIENT_EXPOSED_SECRET" && i.key === "VITE_STRIPE_SECRET_KEY"));
+  assert.ok(report.issues.some((i) => i.code === "RESERVED_NETLIFY_VAR" && i.key === "CONTEXT"));
+  assert.ok(report.issues.some((i) => i.code === "DUPLICATE_KEY" && i.key === "NODE_ENV"));
+  assert.equal(report.omitKeysHint, 'SECRETS_SCAN_OMIT_KEYS = "VITE_SITE_NAME"');
+  // Security invariant: raw secret must NEVER appear anywhere in JSON report or CLI commands
+  const serialized = JSON.stringify(report);
+  assert.equal(serialized.includes(syntheticSecret), false, "Raw secret leaked into audit output!");
+  assert.ok(report.cliCommands.some((c) => c.includes("netlify env:set OPENAI_API_KEY") && c.includes("--secret")));
+  assert.equal(report.cliCommands.some((c) => c.includes("CONTEXT")), false);
+});
+
+test("HTTP APIs, CLI flags & MCP Server support resolve-context, cache-headers, and audit-env", async () => {
+  const ctxRes = await handleRequest(new Request("http://127.0.0.1:8971/api/tools/resolve-context", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      toml: '[build]\n  publish = "dist"\n[context.deploy-preview.environment]\n  ROBOTS_POLICY = "noindex"\n',
+      context: "deploy-preview",
+      includeSplit: true,
+    }),
+  }));
+  assert.equal(ctxRes.status, 200);
+  const ctxData = await ctxRes.json();
+  assert.equal(ctxData.environment.ROBOTS_POLICY, "noindex");
+  assert.equal(ctxData.split.redirectCount, 0);
+
+  const cacheRes = await handleRequest(new Request("http://127.0.0.1:8971/api/tools/cache-headers", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ route: "/api/items/*", cdnMaxAge: 600, durable: true, cacheTags: "items" }),
+  }));
+  assert.equal(cacheRes.status, 200);
+  const cacheData = await cacheRes.json();
+  assert.match(cacheData.headers["Netlify-CDN-Cache-Control"], /durable/);
+
+  const envRes = await handleRequest(new Request("http://127.0.0.1:8971/api/tools/audit-env", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ env: "VITE_PUBLIC_URL=https://example.com\nAPI_SECRET=demo_value\n", context: "production" }),
+  }));
+  assert.equal(envRes.status, 200);
+  const envData = await envRes.json();
+  assert.equal(envData.ok, true);
+  assert.equal(envData.secretVarsCount, 1);
+
+  // MCP tool calls for the 3 new tools
+  const mcpCtx = await dispatchMcpRequest({
+    jsonrpc: "2.0",
+    id: 11,
+    method: "tools/call",
+    params: { name: "cove_resolve_context", arguments: { toml: '[build]\n  publish = "public"\n', context: "production" } },
+  });
+  assert.equal(JSON.parse(mcpCtx.result.content[0].text).build.publish, "public");
+
+  const mcpCache = await dispatchMcpRequest({
+    jsonrpc: "2.0",
+    id: 12,
+    method: "tools/call",
+    params: { name: "cove_build_cache_headers", arguments: { route: "/blog/*", durable: true, cacheTags: "blog" } },
+  });
+  assert.equal(JSON.parse(mcpCache.result.content[0].text).headers["Cache-Tag"], "blog");
+
+  const mcpEnv = await dispatchMcpRequest({
+    jsonrpc: "2.0",
+    id: 13,
+    method: "tools/call",
+    params: { name: "cove_audit_env", arguments: { env: "NEXT_PUBLIC_DB_PASSWORD=oops\n" } },
+  });
+  assert.equal(JSON.parse(mcpEnv.result.content[0].text).ok, false);
+
+  // CLI flags --context and --env
+  const script = resolve(process.cwd(), "scripts/cove-audit.mjs");
+  const cliCtx = JSON.parse(execFileSync(process.execPath, [script, ".", "--context", "production", "--json"], { encoding: "utf8" }));
+  assert.equal(cliCtx.build.publish, "public");
+
+  const tmpEnvPath = join(tmpdir(), `cove-test-${Date.now()}.env`);
+  writeFileSync(tmpEnvPath, "VITE_APP_NAME=Cove\nSERVER_SECRET=demo_val\n", "utf8");
+  try {
+    const cliEnv = JSON.parse(execFileSync(process.execPath, [script, "--env", tmpEnvPath, "--json"], { encoding: "utf8" }));
+    assert.equal(cliEnv.ok, true);
+    assert.equal(cliEnv.secretVarsCount, 1);
+  } finally {
+    unlinkSync(tmpEnvPath);
+  }
 });

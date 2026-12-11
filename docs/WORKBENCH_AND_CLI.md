@@ -1,9 +1,10 @@
 # Cove Workbench & CLI Auditor Specification
 
-Cove's deterministic tooling engine lives in [`public/tools-engine.js`](../public/tools-engine.js). It runs identically in:
-- The interactive browser Workbench (`#workbench`)
+Cove's deterministic tooling engine lives in [`public/tools-engine.js`](../public/tools-engine.js) (with modular companions [`public/netlify-diagnostics.js`](../public/netlify-diagnostics.js), [`public/netlify-scaffolder.js`](../public/netlify-scaffolder.js), and [`public/netlify-platform-tools.js`](../public/netlify-platform-tools.js)). It runs identically in:
+- The interactive 7-tool browser Workbench (`#workbench`)
 - The stateless HTTP routes (`/api/tools/*`)
 - The local & CI repository auditor (`scripts/cove-audit.mjs`)
+- Cove's zero-dependency stdio MCP server (`scripts/cove-mcp-server.mjs` — 11 tools + 2 resources)
 
 ---
 
@@ -28,11 +29,10 @@ Every audit starts at **100 points** (`A+`: ≥95, `A`: ≥88, `B`: ≥76, `C`: 
 | `MISSING_SEC_HEADERS` | `info` | -2 each | Missing `X-Frame-Options` (or CSP `frame-ancestors`), `X-Content-Type-Options`, or `Referrer-Policy` on `/*` |
 | `ROOT_PUBLISH` | `info` | -3 | `publish = "."` or `"/"` (advisory to avoid exposing config files) |
 
-### Deterministic Auto-Fix (`autoFixNetlifyToml`)
-Safely repairs:
-1. Missing `[build].publish` → inserts `publish = "dist"`
-2. Shadowed catch-all redirect → moves unconditional `from = "/*"` `[[redirects]]` block to the end
-3. Missing `[[headers]]` → appends baseline `X-Frame-Options`, `X-Content-Type-Options`, and `Referrer-Policy` rules for `/*`
+### Deterministic Auto-Fix (`autoFixNetlifyToml`), Deploy Context Cascade & File Split
+- **Auto-Fix** repairs missing `[build].publish`, shadowed `from = "/*"` catch-alls, and missing baseline `[[headers]]`.
+- **Deploy Context Cascade (`resolveContextConfig`)** merges `[build]` + `[build.environment]` with `[context.<name>]` + `[context.<name>.environment]` (`production`, `deploy-preview`, `branch-deploy`, or custom branches) with key-level source provenance and warnings.
+- **Split Extractor (`extractSplitFiles`)** extracts standalone `_redirects` and `_headers` publish files from any `netlify.toml`.
 
 ---
 
@@ -52,20 +52,24 @@ Safely repairs:
 
 ---
 
-## 3. Headers & Security Inspector
+## 3. Headers, Live Edge Probe & 2026 Cache-Tag Builder
 
-- Parses `_headers` or `[[headers]]` TOML blocks and merges every matching path block top-to-bottom for the target route.
-- Checks:
-  - `X-Frame-Options` (or `Content-Security-Policy` with `frame-ancestors`) (-18)
-  - `X-Content-Type-Options: nosniff` (-18)
-  - `Referrer-Policy` (-14)
-  - `Permissions-Policy` (-8, advisory)
-  - `Content-Security-Policy` (-10, advisory)
-  - Cache-Control anti-pattern check: penalizes (-18) if non-asset HTML/API routes receive `immutable` caching; warns if `/assets/*` files have no `Cache-Control`.
+- Parses `_headers` or `[[headers]]` TOML blocks, merges matching path blocks top-to-bottom, and supports bidirectional `_headers` ↔ `[[headers]]` conversion (`convertHeadersToToml` / `convertTomlHeadersToFile`).
+- **Live HTTPS Edge Probe (`POST /api/tools/check-url`)**: SSRF-hardened read-only probe detecting Netlify Edge CDN headers (`server`, `x-nf-request-id`, `cache-status`) and verifying `/robots.txt`, `/sitemap.xml`, and `/llms.txt`.
+- **2026 Edge Cache & Purge Builder (`buildNetlifyCacheHeaders`)**: Generates `Cache-Control`, `Netlify-CDN-Cache-Control` (`durable`, `s-maxage`, `stale-while-revalidate`), `Cache-Tag`, `Netlify-Vary`, TOML `[[headers]]`, and `@netlify/functions` `purgeCache()` code while flagging browser/CDN caching pitfalls.
 
 ---
 
-## 4. Local & CI CLI Auditor (`scripts/cove-audit.mjs`)
+## 4. Local `.env` & Secrets Scanner Auditor (`auditEnvFile`)
+
+- Runs **100% locally in the browser** (zero bytes sent over the network) and via CLI (`--env`) or MCP (`cove_audit_env`).
+- Detects browser-exposed client prefixes (`VITE_*`, `NEXT_PUBLIC_*`, `PUBLIC_*`, `REACT_APP_*`, `NUXT_PUBLIC_*`, `GATSBY_*`) paired with secret names or credential patterns that break Netlify Secrets Scanning and leak into public JS bundles.
+- Flags duplicate keys, reserved Netlify read-only system vars (`CONTEXT`, `DEPLOY_PRIME_URL`, `SITE_ID`, etc.), and unquoted `#`/space values.
+- Outputs masked `netlify env:set KEY "<paste-value>" --secret --context <ctx>` commands without echoing raw secret strings.
+
+---
+
+## 5. Error Doctor, 2026 Scaffolder & Local/CI CLI Auditor (`scripts/cove-audit.mjs`)
 
 Run Cove's full deterministic audit against any Netlify repo:
 
@@ -73,11 +77,17 @@ Run Cove's full deterministic audit against any Netlify repo:
 # Default human-readable audit of current directory
 npm run audit
 
-# Custom target directory + paths + JSON output for CI or coding agents
-node scripts/cove-audit.mjs /path/to/site \
-  --test-path /api/health \
-  --headers-path /index.html \
-  --json
+# Markdown summary for GitHub PRs or JSON for CI/agents
+node scripts/cove-audit.mjs . --format markdown
+node scripts/cove-audit.mjs /path/to/site --test-path /api/health --headers-path / --json
+
+# Resolve deploy context inheritance or audit a local .env safely
+node scripts/cove-audit.mjs . --context deploy-preview
+node scripts/cove-audit.mjs --env .env --context production
+
+# Diagnose a build/runtime log or probe a live HTTPS site
+node scripts/cove-audit.mjs --diagnose "Task timed out after 10.01 seconds"
+node scripts/cove-audit.mjs --check-url https://cove-netlify-bot.netlify.app/
 
 # Apply safe deterministic netlify.toml fixes in place
 node scripts/cove-audit.mjs . --fix
