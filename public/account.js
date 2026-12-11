@@ -104,6 +104,7 @@
         const buildHint = [site.build?.publish ? `publish: ${site.build.publish}` : "", site.deploy?.branch ? `branch: ${site.deploy.branch}` : ""]
           .filter(Boolean)
           .join(" · ");
+        const siteHost = site.customDomain || (site.url ? site.url.replace(/^https?:\/\//, "").replace(/\/.*$/, "") : "");
         return `<li class="site-row-wrap" data-site-id="${escapeHtml(site.id)}">
           <div class="site-row">
             <div>
@@ -116,6 +117,7 @@
             <button type="button" class="site-action-btn" data-site-deploys="${escapeHtml(site.id)}">Recent deploys</button>
             <button type="button" class="site-action-btn" data-site-studio="${escapeHtml(site.id)}">Load in Studio</button>
             ${site.url ? `<button type="button" class="site-action-btn" data-site-probe="${escapeHtml(site.url)}">Probe headers</button>` : ""}
+            ${siteHost ? `<button type="button" class="site-action-btn" data-site-dns="${escapeHtml(siteHost)}" data-site-slug="${escapeHtml(site.name)}">Check DNS</button>` : ""}
             <button type="button" class="site-action-btn" data-site-ask="${escapeHtml(site.name)}">Ask Cove</button>
           </div>
           <div class="site-deploys-box" id="deploys-${escapeHtml(site.id)}" hidden></div>
@@ -326,6 +328,12 @@ netlify login --request "Cove read-only site access" --json</code></pre>
     if (probeBtn) {
       closeDrawer();
       window.CoveWorkbench?.probeHeadersUrl?.(probeBtn.dataset.siteProbe);
+      return;
+    }
+    const dnsBtn = e.target.closest("[data-site-dns]");
+    if (dnsBtn) {
+      closeDrawer();
+      window.CoveWorkbench?.checkDomainDns?.(dnsBtn.dataset.siteDns, dnsBtn.dataset.siteSlug || "");
       return;
     }
     const askBtn = e.target.closest("[data-site-ask]");

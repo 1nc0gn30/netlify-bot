@@ -167,12 +167,17 @@ function tokenizeQuery(query) {
 function scoreSource(source, text, terms) {
   if (!terms.length) return 0;
   const idLower = String(source.id || "").toLowerCase();
+  const idTokens = new Set(idLower.split(/[^a-z0-9]+/).filter(Boolean));
   const titleLower = String(source.title || "").toLowerCase();
+  const titleTokens = new Set(titleLower.split(/[^a-z0-9]+/).filter(Boolean));
   const bodyLower = String(text || "").toLowerCase();
   let score = 0;
   for (const term of terms) {
-    if (idLower.includes(term)) score += 12;
-    if (titleLower.includes(term)) score += 8;
+    if (idLower === term) score += 30;
+    else if (idTokens.has(term)) score += 18;
+    else if (idLower.includes(term)) score += 6;
+    if (titleTokens.has(term)) score += 14;
+    else if (titleLower.includes(term)) score += 4;
     let idx = 0;
     let hits = 0;
     while (hits < 8) {

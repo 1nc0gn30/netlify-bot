@@ -301,6 +301,14 @@ if (wbRoot) {
   }
 
   tomlEls.output?.addEventListener("input", () => renderTomlLint(tomlEls.output.value));
+  tomlEls.output?.addEventListener("paste", (e) => {
+    const text = e.clipboardData?.getData("text/plain") || "";
+    const trimmed = text.trim();
+    if (trimmed.startsWith("{") && trimmed.endsWith("}") && /"(?:devDependencies|dependencies)"/.test(trimmed)) {
+      e.preventDefault();
+      handleImportedTomlOrPackageJson(trimmed, "package.json");
+    }
+  });
   bindFileDrop(tomlEls.output, (content, name) => {
     handleImportedTomlOrPackageJson(content, name);
   });
@@ -1588,8 +1596,17 @@ API_TOKEN=local_dev_token_value
 
   function probeHeadersUrl(url) {
     openTool("headers");
+    setHeadersSubMode("inspect");
     wbRoot.scrollIntoView({ behavior: "smooth", block: "start" });
     runLiveUrlProbe(url);
+  }
+
+  function checkDomainDns(domain, slug = "") {
+    openTool("headers");
+    setHeadersSubMode("dns");
+    if (dnsEls.slug && slug) dnsEls.slug.value = slug;
+    wbRoot.scrollIntoView({ behavior: "smooth", block: "start" });
+    runLiveDnsAudit(domain);
   }
 
   function diagnoseInWorkbench(logText) {
@@ -1604,6 +1621,7 @@ API_TOKEN=local_dev_token_value
     loadRedirectsIntoSimulator,
     loadSiteBuildSettings,
     probeHeadersUrl,
+    checkDomainDns,
     diagnoseInWorkbench,
   };
 }
